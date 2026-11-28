@@ -39,6 +39,97 @@ export interface ChunkPayload {
 }
 
 const NTFY_BASE_URL = 'https://ntfy.sh';
+const RELAY_CHUNK_MAX_BYTES = 900_000;
+const RELAY_PROTOCOL_VERSION = 2;
+
+interface RelayEnvelope {
+  blRelay: typeof RELAY_PROTOCOL_VERSION;
+  codec: 'lz-b64';
+  batchId: string;
+  part: number;
+  total: number;
+  data: string;
+}
+
+function isRelayEnvelope(value: unknown): value is RelayEnvelope {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Partial<RelayEnvelope>;
+  return (
+    v.blRelay === RELAY_PROTOCOL_VERSION &&
+    v.codec === 'lz-b64' &&
+    typeof v.batchId === 'string' &&
+    typeof v.part === 'number' &&
+    typeof v.total === 'number' &&
+    typeof v.data === 'string'
+  );
+}
+
+function formatRelayError(err: unknown, status?: number): string {
+  if (status === 413) {
+    return 'Library payload exceeded relay size limit.';
+  }
+  if (status === 429) {
+    return 'Relay rate limit reached. Wait a moment and tap Retry.';
+  }
+  if (status && status >= 500) {
+    return `Relay server temporarily unavailable (HTTP ${status}). Tap Retry.`;
+  }
+  if (err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError') {
+    return 'Connection timed out. Check your internet connection and tap Retry.';
+  }
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes('streamresetexception') ||
+    lower.includes('stream was reset') ||
+    lower.includes('network request failed') ||
+    lower.includes('econnreset')
+  ) {
+    return 'Relay upload connection was interrupted. Check Wi-Fi and tap Retry.';
+  }
+  return msg || 'Unknown network relay error';
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  retries = 2,
+  timeoutMs = 20000
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const externalSignal = init.signal;
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(url, { ...init, signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+
+      if (response.status >= 500 && attempt < retries) {
+        lastErr = new Error(`Relay returned status ${response.status}`);
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+      return response;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+      lastErr = err;
+      if (externalSignal?.aborted || attempt === retries) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 600));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Relay request failed');
+}
 
 /**
  * Generate a clean 6-digit sync PIN like "482-915"
@@ -74,7 +165,7 @@ export function buildSyncPayload(
 ): SyncPayload {
   return {
     app: 'BingeLog',
-    version: '0.1.12',
+    version: '0.33.2',
     timestamp: new Date().toISOString(),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
@@ -84,7 +175,7 @@ export function buildSyncPayload(
 }
 
 /**
- * Send payload through ephemeral relay (ntfy.sh)
+ * Send compressed (and automatically chunked if huge) payload through ephemeral relay (ntfy.sh)
  */
 export async function sendRelayPayload(
   code: string,
@@ -93,19 +184,56 @@ export async function sendRelayPayload(
   try {
     const topic = getTopicName(code);
     const jsonStr = JSON.stringify(payload);
+    const compressed = LZString.compressToBase64(jsonStr);
 
-    const response = await fetch(`${NTFY_BASE_URL}/${topic}`, {
-      method: 'POST',
-      headers: {
-        Title: `BingeLog Sync (${payload.itemCount} items)`,
-        Filename: 'bingelog-sync.json',
-        Priority: 'high',
-      },
-      body: jsonStr,
-    });
+    const parts: string[] = [];
+    if (compressed.length <= RELAY_CHUNK_MAX_BYTES) {
+      parts.push(compressed);
+    } else {
+      for (let i = 0; i < compressed.length; i += RELAY_CHUNK_MAX_BYTES) {
+        parts.push(compressed.slice(i, i + RELAY_CHUNK_MAX_BYTES));
+      }
+    }
 
-    if (!response.ok) {
-      throw new Error(`Relay returned status ${response.status}`);
+    const total = parts.length;
+    const batchId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+    for (let idx = 0; idx < total; idx++) {
+      const part = idx + 1;
+      const envelope: RelayEnvelope = {
+        blRelay: RELAY_PROTOCOL_VERSION,
+        codec: 'lz-b64',
+        batchId,
+        part,
+        total,
+        data: parts[idx],
+      };
+
+      const response = await fetchWithRetry(
+        `${NTFY_BASE_URL}/${topic}`,
+        {
+          method: 'POST',
+          headers: {
+            Title:
+              total > 1
+                ? `BingeLog Sync (${payload.itemCount} items, part ${part}/${total})`
+                : `BingeLog Sync (${payload.itemCount} items)`,
+            Filename: total > 1 ? `bingelog-sync-p${part}.json` : 'bingelog-sync.json',
+            Priority: 'high',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(envelope),
+        },
+        2,
+        20000
+      );
+
+      if (!response.ok) {
+        return {
+          success: false,
+          error: formatRelayError(new Error(`Relay returned status ${response.status}`), response.status),
+        };
+      }
     }
 
     return { success: true };
@@ -113,33 +241,48 @@ export async function sendRelayPayload(
     console.error('Failed to send relay payload', err);
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Unknown network relay error',
+      error: formatRelayError(err),
     };
   }
 }
 
+async function extractRelayMessageJson(msg: any, signal: AbortSignal): Promise<any> {
+  if (msg.attachment?.url) {
+    const attachRes = await fetchWithRetry(msg.attachment.url, { method: 'GET', signal }, 2, 20000);
+    if (!attachRes.ok) {
+      throw new Error(`Failed to download sync attachment (HTTP ${attachRes.status}).`);
+    }
+    return attachRes.json();
+  }
+
+  if (msg.message) {
+    return JSON.parse(msg.message);
+  }
+
+  return null;
+}
+
 /**
- * Fetch payload from ephemeral relay (ntfy.sh)
+ * Fetch payload from ephemeral relay (ntfy.sh), supporting compressed/chunked v2 and legacy raw v1
  */
 export async function fetchRelayPayload(
   code: string,
-  timeoutMs = 15000
+  timeoutMs = 25000
 ): Promise<{ success: boolean; payload?: SyncPayload; error?: string }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
   try {
     const topic = getTopicName(code);
     const url = `${NTFY_BASE_URL}/${topic}/json?poll=1`;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    const res = await fetch(url, {
-      method: 'GET',
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
+    const res = await fetchWithRetry(url, { method: 'GET', signal: controller.signal }, 1, timeoutMs);
 
     if (!res.ok) {
-      throw new Error(`Failed to connect to relay (HTTP ${res.status})`);
+      return {
+        success: false,
+        error: formatRelayError(new Error(`Failed to connect to relay (HTTP ${res.status})`), res.status),
+      };
     }
 
     const rawText = await res.text();
@@ -147,55 +290,96 @@ export async function fetchRelayPayload(
       return { success: false, error: 'No data found for this sync code. Make sure the sender is waiting.' };
     }
 
-    // ntfy /json endpoint returns newline-delimited JSON objects
+    // ntfy /json endpoint returns newline-delimited JSON objects (oldest -> newest)
     const lines = rawText.trim().split('\n');
-    let targetMsg: any = null;
+    const messageEvents: any[] = [];
 
-    for (let i = lines.length - 1; i >= 0; i--) {
+    for (const line of lines) {
       try {
-        const parsed = JSON.parse(lines[i]);
+        const parsed = JSON.parse(line);
         if (parsed.event === 'message') {
-          targetMsg = parsed;
-          break;
+          messageEvents.push(parsed);
         }
       } catch {
         continue;
       }
     }
 
-    if (!targetMsg) {
+    if (messageEvents.length === 0) {
       return { success: false, error: 'No sync message found on this channel.' };
     }
 
-    // If message was uploaded as an attachment
-    if (targetMsg.attachment?.url) {
-      const attachRes = await fetch(targetMsg.attachment.url);
-      if (!attachRes.ok) {
-        throw new Error('Failed to download sync attachment.');
-      }
-      const attachData = await attachRes.json();
-      return validateAndReturnPayload(attachData);
+    const latestMsg = messageEvents[messageEvents.length - 1];
+    let latestData: any = null;
+    try {
+      latestData = await extractRelayMessageJson(latestMsg, controller.signal);
+    } catch {
+      return { success: false, error: 'Payload is not valid JSON.' };
     }
 
-    // Direct message body
-    if (targetMsg.message) {
+    if (!latestData) {
+      return { success: false, error: 'No usable sync payload in relay message.' };
+    }
+
+    // Compressed v2 envelope (single or multi-part)
+    if (isRelayEnvelope(latestData)) {
+      let combinedCompressed = latestData.data;
+
+      if (latestData.total > 1) {
+        const collectedParts = new Map<number, string>();
+        collectedParts.set(latestData.part, latestData.data);
+
+        for (let i = messageEvents.length - 2; i >= 0 && collectedParts.size < latestData.total; i--) {
+          try {
+            const candidate = await extractRelayMessageJson(messageEvents[i], controller.signal);
+            if (isRelayEnvelope(candidate) && candidate.batchId === latestData.batchId) {
+              collectedParts.set(candidate.part, candidate.data);
+            }
+          } catch {
+            continue;
+          }
+        }
+
+        if (collectedParts.size < latestData.total) {
+          return {
+            success: false,
+            error: `Incomplete sync batch (${collectedParts.size}/${latestData.total} parts received). Ask sender to Retry.`,
+          };
+        }
+
+        let assembled = '';
+        for (let p = 1; p <= latestData.total; p++) {
+          const chunk = collectedParts.get(p);
+          if (!chunk) {
+            return { success: false, error: 'Missing sync chunk part. Ask sender to Retry.' };
+          }
+          assembled += chunk;
+        }
+        combinedCompressed = assembled;
+      }
+
+      const decompressedJson = LZString.decompressFromBase64(combinedCompressed);
+      if (!decompressedJson) {
+        return { success: false, error: 'Failed to decompress sync payload.' };
+      }
+
       try {
-        const directData = JSON.parse(targetMsg.message);
-        return validateAndReturnPayload(directData);
+        const parsedPayload = JSON.parse(decompressedJson);
+        return validateAndReturnPayload(parsedPayload);
       } catch {
-        return { success: false, error: 'Payload is not valid JSON.' };
+        return { success: false, error: 'Decompressed payload is not valid JSON.' };
       }
     }
 
-    return { success: false, error: 'No usable sync payload in relay message.' };
+    // Legacy uncompressed format (backwards compatibility with older clients)
+    return validateAndReturnPayload(latestData);
   } catch (err: any) {
-    if (err.name === 'AbortError') {
-      return { success: false, error: 'Connection timed out. Please check the code and try again.' };
-    }
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Failed to retrieve sync data.',
+      error: formatRelayError(err),
     };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 

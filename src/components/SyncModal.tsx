@@ -91,6 +91,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   const [isRelayPublishing, setIsRelayPublishing] = useState<boolean>(false);
   const [relayPublished, setRelayPublished] = useState<boolean>(false);
   const [relayPublishError, setRelayPublishError] = useState<string | null>(null);
+  const [relayRetryNonce, setRelayRetryNonce] = useState<number>(0);
 
   // Offline QR chunks derived from current payload
   const [activeChunkIndex, setActiveChunkIndex] = useState<number>(0);
@@ -185,7 +186,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     return () => {
       isCancelled = true;
     };
-  }, [visible, activeTab, sendMode, syncCode, currentPayload]);
+  }, [visible, activeTab, sendMode, syncCode, currentPayload, relayRetryNonce]);
 
   // Cycle animated QR chunks if multi-frame
   useEffect(() => {
@@ -815,11 +816,25 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                           <>
                             <Ionicons name="alert-circle-outline" size={16} color="#ef4444" />
                             <Text style={[styles.relayStatusText, { color: '#ef4444' }]}>
-                              {relayPublishError || 'Connection failed. Retrying...'}
+                              {relayPublishError || 'Connection failed. Tap Retry.'}
                             </Text>
                           </>
                         )}
                       </View>
+
+                      {!isRelayPublishing && !relayPublished && relayPublishError ? (
+                        <Pressable
+                          style={[styles.relayRetryBtn, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setRelayRetryNonce((n) => n + 1);
+                          }}>
+                          <Ionicons name="refresh" size={14} color={colors.primary} />
+                          <Text style={[styles.relayRetryBtnText, { color: colors.primary }]}>
+                            Retry Upload
+                          </Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                   ) : (
                     /* Offline Air-Gapped Display */
@@ -1092,6 +1107,21 @@ const styles = StyleSheet.create({
   relayStatusText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+  },
+  relayRetryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  relayRetryBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   animatedFrameBadge: {
     flexDirection: 'row',
