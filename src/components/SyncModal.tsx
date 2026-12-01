@@ -24,6 +24,8 @@ import {
   buildSyncPayload,
   sendRelayPayload,
   fetchRelayPayload,
+  sendRelayReply,
+  pollRelayReply,
   compressPayloadForQr,
   decompressQrPayload,
   createQrChunks,
@@ -92,6 +94,18 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   const [relayPublished, setRelayPublished] = useState<boolean>(false);
   const [relayPublishError, setRelayPublishError] = useState<string | null>(null);
   const [relayRetryNonce, setRelayRetryNonce] = useState<number>(0);
+  const [handshakeStatus, setHandshakeStatus] = useState<'idle' | 'listening' | 'receiving' | 'completed'>('idle');
+  const [handshakeSummary, setHandshakeSummary] = useState<{
+    totalCount: number;
+    added: number;
+    updated: number;
+  } | null>(null);
+  const publishedCodeRef = useRef<string | null>(null);
+  const trackedItemsRef = useRef(trackedItems);
+
+  useEffect(() => {
+    trackedItemsRef.current = trackedItems;
+  }, [trackedItems]);
 
   // Offline QR chunks derived from current payload
   const [activeChunkIndex, setActiveChunkIndex] = useState<number>(0);
@@ -117,6 +131,8 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   // Diff & review state
   const [pendingPayload, setPendingPayload] = useState<SyncPayload | null>(null);
   const [diffSummary, setDiffSummary] = useState<SyncDiffSummary | null>(null);
+  const [pendingSource, setPendingSource] = useState<'relay' | 'offline' | null>(null);
+  const [pendingRelayCode, setPendingRelayCode] = useState<string | null>(null);
   const [isApplyingSync, setIsApplyingSync] = useState<boolean>(false);
 
   // Prepare sync payload
@@ -158,20 +174,33 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   // Publish to relay when entering Send Relay mode or when sync code regenerates
   useEffect(() => {
     let isCancelled = false;
+    const publishKey = `${syncCode}_${relayRetryNonce}`;
 
-    if (visible && activeTab === 'send' && sendMode === 'relay') {
+    if (
+      visible &&
+      activeTab === 'send' &&
+      sendMode === 'relay' &&
+      handshakeStatus !== 'completed' &&
+      handshakeStatus !== 'receiving' &&
+      publishedCodeRef.current !== publishKey
+    ) {
       const timer = setTimeout(() => {
         if (isCancelled) return;
+        publishedCodeRef.current = publishKey;
         setIsRelayPublishing(true);
         setRelayPublished(false);
         setRelayPublishError(null);
+        setHandshakeStatus('idle');
+        setHandshakeSummary(null);
 
         void sendRelayPayload(syncCode, currentPayload).then((res) => {
           if (isCancelled) return;
           setIsRelayPublishing(false);
           if (res.success) {
             setRelayPublished(true);
+            setHandshakeStatus('listening');
           } else {
+            publishedCodeRef.current = null;
             setRelayPublishError(res.error || 'Failed to connect to relay');
           }
         });
@@ -186,7 +215,58 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     return () => {
       isCancelled = true;
     };
-  }, [visible, activeTab, sendMode, syncCode, currentPayload, relayRetryNonce]);
+  }, [visible, activeTab, sendMode, syncCode, currentPayload, relayRetryNonce, handshakeStatus]);
+
+  // Two-way handshake listener: poll companion reply channel while sender stays open
+  useEffect(() => {
+    if (!visible || activeTab !== 'send' || sendMode !== 'relay' || !relayPublished || handshakeStatus !== 'listening') {
+      return;
+    }
+
+    let isCancelled = false;
+    let inFlight = false;
+
+    const checkReply = async () => {
+      if (isCancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await pollRelayReply(syncCode);
+        if (isCancelled || !res.found || !res.payload) return;
+
+        setHandshakeStatus('receiving');
+
+        const currentLocal = trackedItemsRef.current;
+        const diff = compareLibraries(currentLocal, res.payload.trackedItems);
+        const merged = mergeLibraries(currentLocal, res.payload.trackedItems);
+
+        await importTrackedItems(merged, 'replace');
+        if (isCancelled) return;
+        triggerHaptic('success');
+        setHandshakeSummary({
+          totalCount: merged.length,
+          added: diff.newItemsCount,
+          updated: diff.updatedItemsCount,
+        });
+        setHandshakeStatus('completed');
+        if (onSyncComplete) {
+          onSyncComplete(merged.length);
+        }
+      } catch (err) {
+        console.error('Handshake reply check failed', err);
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const intervalId = setInterval(() => {
+      void checkReply();
+    }, 2500);
+
+    return () => {
+      isCancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [visible, activeTab, sendMode, relayPublished, handshakeStatus, syncCode, importTrackedItems, triggerHaptic, onSyncComplete]);
 
   // Cycle animated QR chunks if multi-frame
   useEffect(() => {
@@ -211,6 +291,11 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   // Handle regenerating pairing code
   const handleRegenerateCode = () => {
     triggerHaptic('selection');
+    publishedCodeRef.current = null;
+    setHandshakeStatus('idle');
+    setHandshakeSummary(null);
+    setRelayPublished(false);
+    setRelayPublishError(null);
     setSyncCode(generateSyncCode());
   };
 
@@ -242,7 +327,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
 
     if (res.success && res.payload) {
       triggerHaptic('success');
-      handlePayloadReceived(res.payload);
+      handlePayloadReceived(res.payload, 'relay', clean);
     } else {
       triggerHaptic('error');
       setReceiveError(res.error || 'Could not fetch library. Check code and retry.');
@@ -273,7 +358,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
 
     // 1. Instant Relay QR: bingelog-relay://<code>
     if (scannedData.startsWith('bingelog-relay://')) {
-      const code = scannedData.replace('bingelog-relay://', '').trim();
+      const code = normalizeSyncCode(scannedData.replace('bingelog-relay://', '').trim());
       setIsScanning(false);
       triggerHaptic('selection');
       setIsRelayFetching(true);
@@ -283,7 +368,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
       setIsRelayFetching(false);
       if (res.success && res.payload) {
         triggerHaptic('success');
-        handlePayloadReceived(res.payload);
+        handlePayloadReceived(res.payload, 'relay', code);
       } else {
         triggerHaptic('error');
         setReceiveError(res.error || 'Failed to download sync data from scanned QR.');
@@ -298,7 +383,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
       if (payload) {
         setIsScanning(false);
         triggerHaptic('success');
-        handlePayloadReceived(payload);
+        handlePayloadReceived(payload, 'offline', null);
       } else {
         triggerHaptic('error');
         setReceiveError('Scanned QR code could not be decompressed.');
@@ -336,7 +421,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
 
             const payload = decompressQrPayload(fullCompressed);
             if (payload) {
-              handlePayloadReceived(payload);
+              handlePayloadReceived(payload, 'offline', null);
             } else {
               setReceiveError('Multi-frame QR could not be reconstructed.');
             }
@@ -351,13 +436,19 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   };
 
   // Inspect incoming payload and show diff
-  const handlePayloadReceived = (payload: SyncPayload) => {
+  const handlePayloadReceived = (
+    payload: SyncPayload,
+    source: 'relay' | 'offline',
+    relayCode: string | null
+  ) => {
     setPendingPayload(payload);
+    setPendingSource(source);
+    setPendingRelayCode(relayCode);
     const diff = compareLibraries(trackedItems, payload.trackedItems);
     setDiffSummary(diff);
   };
 
-  // Apply merge
+  // Apply merge (and automatically complete two-way handshake when connected via Instant Relay)
   const handleConfirmMerge = async () => {
     if (!pendingPayload) return;
     setIsApplyingSync(true);
@@ -366,20 +457,62 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     try {
       const merged = mergeLibraries(trackedItems, pendingPayload.trackedItems);
       await importTrackedItems(merged, 'replace');
+
+      let relayReplyFailed = false;
+      const isTwoWayRelay = pendingSource === 'relay' && Boolean(pendingRelayCode);
+
+      if (isTwoWayRelay && pendingRelayCode) {
+        const replyPayload = buildSyncPayload(merged);
+        const replyRes = await sendRelayReply(pendingRelayCode, replyPayload);
+        if (!replyRes.success) {
+          relayReplyFailed = true;
+        }
+      }
+
       triggerHaptic('success');
-      Alert.alert(
-        'Sync Complete!',
-        `Successfully merged ${pendingPayload.itemCount} items into your library. You now have ${merged.length} tracked items.`,
-        [
-          {
-            text: 'Great',
-            onPress: () => {
-              if (onSyncComplete) onSyncComplete(merged.length);
-              handleClose();
+      if (isTwoWayRelay && !relayReplyFailed) {
+        Alert.alert(
+          'Two-Way Sync Complete!',
+          `Merged ${pendingPayload.itemCount} items locally and sent the combined library (${merged.length} items) back to the other device.`,
+          [
+            {
+              text: 'Great',
+              onPress: () => {
+                if (onSyncComplete) onSyncComplete(merged.length);
+                handleClose();
+              },
             },
-          },
-        ]
-      );
+          ]
+        );
+      } else if (isTwoWayRelay && relayReplyFailed) {
+        Alert.alert(
+          'Merged Locally',
+          `Merged into ${merged.length} items on this device, but sending the return library back failed. Run Receive on the other device if needed.`,
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                if (onSyncComplete) onSyncComplete(merged.length);
+                handleClose();
+              },
+            },
+          ]
+        );
+      } else {
+        Alert.alert(
+          'Sync Complete!',
+          `Successfully merged ${pendingPayload.itemCount} items into your library. You now have ${merged.length} tracked items.`,
+          [
+            {
+              text: 'Great',
+              onPress: () => {
+                if (onSyncComplete) onSyncComplete(merged.length);
+                handleClose();
+              },
+            },
+          ]
+        );
+      }
     } catch (e) {
       console.error('Failed to merge sync items', e);
       triggerHaptic('error');
@@ -455,9 +588,16 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
 
   // Reset modal state
   const handleClose = () => {
+    publishedCodeRef.current = null;
     setIsScanning(false);
     setPendingPayload(null);
     setDiffSummary(null);
+    setPendingSource(null);
+    setPendingRelayCode(null);
+    setHandshakeStatus('idle');
+    setHandshakeSummary(null);
+    setRelayPublished(false);
+    setRelayPublishError(null);
     setReceiveError(null);
     setCollectedChunks(new Map());
     setChunkCollectionProgress(null);
@@ -553,6 +693,17 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                   </View>
                 </View>
 
+                {pendingSource === 'relay' && (
+                  <View style={[styles.twoWayInfoPill, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}>
+                    <Ionicons name="swap-horizontal" size={15} color={colors.primary} />
+                    <Text style={[styles.twoWayInfoText, { color: colors.primary }]}>
+                      {(diffSummary.sendingBackNewCount || 0) + (diffSummary.sendingBackUpdatedCount || 0) > 0
+                        ? `Two-Way Handshake: will also send +${diffSummary.sendingBackNewCount || 0} new and ${diffSummary.sendingBackUpdatedCount || 0} updated back to sender.`
+                        : 'Two-Way Handshake: merged library will automatically sync back to sender.'}
+                    </Text>
+                  </View>
+                )}
+
                 {/* Sample diff items preview */}
                 {diffSummary.newItemsTitles.length > 0 && (
                   <View style={styles.diffPreviewSection}>
@@ -584,8 +735,14 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                       <ActivityIndicator size="small" color="#ffffff" />
                     ) : (
                       <>
-                        <Ionicons name="git-merge-outline" size={18} color="#ffffff" />
-                        <Text style={styles.primaryActionBtnText}>Merge with My Library</Text>
+                        <Ionicons
+                          name={pendingSource === 'relay' ? 'sync-outline' : 'git-merge-outline'}
+                          size={18}
+                          color="#ffffff"
+                        />
+                        <Text style={styles.primaryActionBtnText}>
+                          {pendingSource === 'relay' ? 'Two-Way Sync & Merge' : 'Merge with My Library'}
+                        </Text>
                       </>
                     )}
                   </Pressable>
@@ -605,6 +762,8 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                     onPress={() => {
                       setPendingPayload(null);
                       setDiffSummary(null);
+                      setPendingSource(null);
+                      setPendingRelayCode(null);
                     }}>
                     <Text style={[styles.cancelReviewBtnText, { color: colors.textMuted }]}>Cancel</Text>
                   </Pressable>
@@ -787,54 +946,88 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
 
                       <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 10 }]} />
 
-                      {/* QR Display */}
-                      <View style={styles.qrWrapper}>
-                        <QRCode
-                          value={`bingelog-relay://${normalizeSyncCode(syncCode)}`}
-                          size={180}
-                          color="#000000"
-                          backgroundColor="#ffffff"
-                        />
-                      </View>
-
-                      <View style={styles.relayStatusRow}>
-                        {isRelayPublishing ? (
-                          <>
-                            <ActivityIndicator size="small" color={colors.primary} />
-                            <Text style={[styles.relayStatusText, { color: colors.textSecondary }]}>
-                              Connecting to pairing channel...
-                            </Text>
-                          </>
-                        ) : relayPublished ? (
-                          <>
-                            <View style={[styles.pulseDot, { backgroundColor: colors.success }]} />
-                            <Text style={[styles.relayStatusText, { color: colors.success }]}>
-                              Ready! Scan QR or type code on your tablet.
-                            </Text>
-                          </>
-                        ) : (
-                          <>
-                            <Ionicons name="alert-circle-outline" size={16} color="#ef4444" />
-                            <Text style={[styles.relayStatusText, { color: '#ef4444' }]}>
-                              {relayPublishError || 'Connection failed. Tap Retry.'}
-                            </Text>
-                          </>
-                        )}
-                      </View>
-
-                      {!isRelayPublishing && !relayPublished && relayPublishError ? (
-                        <Pressable
-                          style={[styles.relayRetryBtn, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}
-                          onPress={() => {
-                            triggerHaptic('selection');
-                            setRelayRetryNonce((n) => n + 1);
-                          }}>
-                          <Ionicons name="refresh" size={14} color={colors.primary} />
-                          <Text style={[styles.relayRetryBtnText, { color: colors.primary }]}>
-                            Retry Upload
+                      {/* QR Display / Two-Way Sync Completion */}
+                      {handshakeStatus === 'completed' && handshakeSummary ? (
+                        <View style={[styles.handshakeDoneBox, { backgroundColor: 'rgba(34, 197, 94, 0.1)', borderColor: colors.success }]}>
+                          <Ionicons name="checkmark-done-circle" size={44} color={colors.success} />
+                          <Text style={[styles.handshakeDoneTitle, { color: colors.text }]}>
+                            Two-Way Sync Complete!
                           </Text>
-                        </Pressable>
-                      ) : null}
+                          <Text style={[styles.handshakeDoneSub, { color: colors.textSecondary }]}>
+                            Both devices now have {handshakeSummary.totalCount} synced items
+                            {(handshakeSummary.added > 0 || handshakeSummary.updated > 0)
+                              ? ` (+${handshakeSummary.added} new, ${handshakeSummary.updated} updated)`
+                              : ''}
+                            .
+                          </Text>
+                          <Pressable
+                            style={[styles.handshakeDoneBtn, { backgroundColor: colors.success }]}
+                            onPress={() => {
+                              triggerHaptic('selection');
+                              handleClose();
+                            }}>
+                            <Text style={styles.handshakeDoneBtnText}>Done</Text>
+                          </Pressable>
+                        </View>
+                      ) : (
+                        <>
+                          <View style={styles.qrWrapper}>
+                            <QRCode
+                              value={`bingelog-relay://${normalizeSyncCode(syncCode)}`}
+                              size={180}
+                              color="#000000"
+                              backgroundColor="#ffffff"
+                            />
+                          </View>
+
+                          <View style={styles.relayStatusRow}>
+                            {isRelayPublishing ? (
+                              <>
+                                <ActivityIndicator size="small" color={colors.primary} />
+                                <Text style={[styles.relayStatusText, { color: colors.textSecondary }]}>
+                                  Connecting to pairing channel...
+                                </Text>
+                              </>
+                            ) : handshakeStatus === 'receiving' ? (
+                              <>
+                                <ActivityIndicator size="small" color={colors.primary} />
+                                <Text style={[styles.relayStatusText, { color: colors.primary }]}>
+                                  Receiving merged library back from other device...
+                                </Text>
+                              </>
+                            ) : relayPublished ? (
+                              <>
+                                <View style={[styles.pulseDot, { backgroundColor: colors.success }]} />
+                                <Text style={[styles.relayStatusText, { color: colors.success }]}>
+                                  Ready! Scan or enter code on your other device for automatic two-way sync.
+                                </Text>
+                              </>
+                            ) : (
+                              <>
+                                <Ionicons name="alert-circle-outline" size={16} color="#ef4444" />
+                                <Text style={[styles.relayStatusText, { color: '#ef4444' }]}>
+                                  {relayPublishError || 'Connection failed. Tap Retry.'}
+                                </Text>
+                              </>
+                            )}
+                          </View>
+
+                          {!isRelayPublishing && !relayPublished && relayPublishError ? (
+                            <Pressable
+                              style={[styles.relayRetryBtn, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}
+                              onPress={() => {
+                                triggerHaptic('selection');
+                                publishedCodeRef.current = null;
+                                setRelayRetryNonce((n) => n + 1);
+                              }}>
+                              <Ionicons name="refresh" size={14} color={colors.primary} />
+                              <Text style={[styles.relayRetryBtnText, { color: colors.primary }]}>
+                                Retry Upload
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </>
+                      )}
                     </View>
                   ) : (
                     /* Offline Air-Gapped Display */
@@ -1412,5 +1605,53 @@ const styles = StyleSheet.create({
   },
   btnDisabled: {
     opacity: 0.5,
+  },
+  twoWayInfoPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  twoWayInfoText: {
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+    flexShrink: 1,
+    lineHeight: 16,
+  },
+  handshakeDoneBox: {
+    width: '100%',
+    alignItems: 'center',
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 8,
+    marginTop: 6,
+  },
+  handshakeDoneTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  handshakeDoneSub: {
+    fontSize: 12.5,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  handshakeDoneBtn: {
+    marginTop: 6,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  handshakeDoneBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
