@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Platform, BackHandler, ToastAndroid } from 'react-native';
+import { Platform, BackHandler, ToastAndroid, View } from 'react-native';
 import { Tabs, router, useNavigation } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
@@ -7,11 +7,14 @@ import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MediaProvider, useMedia } from '@/context/MediaContext';
 import { ThemeProvider, useAppTheme } from '@/context/ThemeContext';
+import { UpdateProvider, useAppUpdater } from '@/context/UpdateContext';
 import { AppDialogHost } from '@/components/AppDialog';
+import { UpdateModal } from '@/components/UpdateModal';
 
 function TabLayoutContent() {
   const { trackedItems } = useMedia();
   const { isDark, colors } = useAppTheme();
+  const { updateAvailable } = useAppUpdater();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
 
@@ -133,7 +136,24 @@ function TabLayoutContent() {
             title: 'Settings',
             headerTitle: 'App Settings',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="settings-outline" size={size} color={color} />
+              <View style={{ position: 'relative' }}>
+                <Ionicons name="settings-outline" size={size} color={color} />
+                {updateAvailable && (
+                  <View
+                    style={{
+                      position: 'absolute',
+                      top: -1,
+                      right: -3,
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: '#ef4444',
+                      borderWidth: 1.5,
+                      borderColor: colors.tabBg,
+                    }}
+                  />
+                )}
+              </View>
             ),
           }}
         />
@@ -155,8 +175,11 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider>
         <MediaProvider>
-          <TabLayoutContent />
-          <AppDialogHost />
+          <UpdateProvider>
+            <TabLayoutContent />
+            <AppDialogHost />
+            <UpdateModal />
+          </UpdateProvider>
         </MediaProvider>
       </ThemeProvider>
     </SafeAreaProvider>

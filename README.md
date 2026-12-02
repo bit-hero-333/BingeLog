@@ -15,3 +15,4 @@ You just install the APK, plug in a free [TMDB](https://www.themoviedb.org/) API
 
 ### Attribution
 - **TMDB**: This product uses the [TMDB API](https://www.themoviedb.org/) but is not endorsed or certified by TMDB. All movie and TV metadata, posters, backdrops, and cast information are provided by The Movie Database.
+- **App Icon**: [Watchlist icons created by Osama Wajid Khan - Flaticon](https://www.flaticon.com/free-icons/watchlist)

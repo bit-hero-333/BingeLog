@@ -61,6 +61,11 @@ import { CustomizeInsightsModal } from '@/components/insights/CustomizeInsightsM
 import { INSIGHT_WIDGET_CATALOG } from '@/types/insights';
 import { router } from 'expo-router';
 import { AchievementsEngine } from '@/services/achievementsEngine';
+import { useAppUpdater } from '@/context/UpdateContext';
+import {
+  UPDATE_CHECK_INTERVAL_OPTIONS,
+  getCurrentAppVersion,
+} from '@/services/updateService';
 
 const SCALES: ElementScale[] = ['small', 'medium', 'large', 'xlarge'];
 
@@ -220,6 +225,22 @@ export default function SettingsScreen() {
     setPreset,
     setCustomAccent,
   } = useAppTheme();
+
+  const {
+    isUpdaterSupported,
+    availableUpdate,
+    updateAvailable,
+    isCheckingUpdate,
+    lastCheckedAt,
+    checkError,
+    manualCheckStatus,
+    checkIntervalHours,
+    setCheckIntervalHours,
+    checkNow,
+    openUpdateModal,
+  } = useAppUpdater();
+
+  const currentAppVersion = getCurrentAppVersion();
 
   const textScale = getTextScale(sizingConfig?.textSize);
   const headerScale = getHeaderScale(sizingConfig?.headerSize);
@@ -3111,11 +3132,28 @@ export default function SettingsScreen() {
           style={styles.accordionHeader}
           onPress={() => toggleSection('about')}>
           <View style={styles.accordionLeft}>
-            <Ionicons name="information-circle-outline" size={20} color={colors.primary} />
+            <View style={{ position: 'relative' }}>
+              <Ionicons name="information-circle-outline" size={20} color={colors.primary} />
+              {updateAvailable && (
+                <View
+                  style={[
+                    styles.updateDotBadge,
+                    { borderColor: colors.card },
+                  ]}
+                />
+              )}
+            </View>
             <View style={styles.accordionTextGroup}>
               <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>About & Disclaimers</Text>
-              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                Version 0.34.0 • TMDB & MIT License
+              <Text
+                style={[
+                  styles.accordionSubtitle,
+                  dynTypography.accordionSubtitle,
+                  { color: updateAvailable ? '#ef4444' : colors.textSecondary },
+                ]}>
+                {updateAvailable && availableUpdate
+                  ? `Version ${currentAppVersion} • Update v${availableUpdate.version} available`
+                  : `Version ${currentAppVersion} • TMDB & MIT License`}
               </Text>
             </View>
           </View>
@@ -3140,6 +3178,128 @@ export default function SettingsScreen() {
             <Text selectable style={[styles.infoAiCredit, { color: colors.textSecondary }]}>
               Crafted with Google DeepMind Antigravity & Gemini assistance as an independent personal tracking project.
             </Text>
+
+            {/* In-App Updater (Android GitHub Releases) */}
+            {isUpdaterSupported && (
+              <View
+                style={[
+                  styles.updaterCard,
+                  { backgroundColor: colors.cardSelected, borderColor: colors.cardBorder },
+                ]}>
+                {updateAvailable && availableUpdate ? (
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.updateActionBtn,
+                      {
+                        backgroundColor: colors.primaryBg,
+                        borderColor: colors.primary,
+                        opacity: pressed ? 0.8 : 1,
+                      },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      openUpdateModal();
+                    }}>
+                    <View style={styles.updateActionLeft}>
+                      <View style={styles.updateDotInline} />
+                      <View style={styles.updateActionTextCol}>
+                        <Text style={[styles.updateActionTitle, { color: colors.text }]}>
+                          Update Available (v{availableUpdate.version})
+                        </Text>
+                        <Text style={[styles.updateActionSub, { color: colors.textSecondary }]}>
+                          Tap to view release notes, download, and install
+                        </Text>
+                      </View>
+                    </View>
+                    <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    disabled={isCheckingUpdate}
+                    style={({ pressed }) => [
+                      styles.updateActionBtn,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.cardBorder,
+                        opacity: pressed || isCheckingUpdate ? 0.75 : 1,
+                      },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      void checkNow({ silent: false, openModalIfFound: true });
+                    }}>
+                    <View style={styles.updateActionLeft}>
+                      {isCheckingUpdate ? (
+                        <ActivityIndicator size="small" color={colors.primary} />
+                      ) : (
+                        <Ionicons name="refresh-outline" size={18} color={colors.primary} />
+                      )}
+                      <View style={styles.updateActionTextCol}>
+                        <Text style={[styles.updateActionTitle, { color: colors.text }]}>
+                          {isCheckingUpdate ? 'Checking for Updates...' : 'Check for Updates'}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.updateActionSub,
+                            {
+                              color:
+                                manualCheckStatus === 'error'
+                                  ? '#f87171'
+                                  : manualCheckStatus === 'up_to_date'
+                                  ? '#10b981'
+                                  : colors.textSecondary,
+                            },
+                          ]}>
+                          {manualCheckStatus === 'error' && checkError
+                            ? checkError
+                            : manualCheckStatus === 'up_to_date'
+                            ? `You are up to date (v${currentAppVersion})`
+                            : lastCheckedAt
+                            ? `Last checked ${formatDate(lastCheckedAt, dateFormat)}`
+                            : 'Check GitHub Releases for a newer APK'}
+                        </Text>
+                      </View>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                  </Pressable>
+                )}
+
+                <View style={styles.autoCheckSection}>
+                  <Text style={[styles.autoCheckLabel, { color: colors.textSecondary }]}>
+                    Auto-Check Frequency
+                  </Text>
+                  <View style={styles.autoCheckPillsRow}>
+                    {UPDATE_CHECK_INTERVAL_OPTIONS.map((opt) => {
+                      const active = checkIntervalHours === opt.value;
+                      return (
+                        <Pressable
+                          key={opt.value}
+                          style={({ pressed }) => [
+                            styles.autoCheckPill,
+                            {
+                              backgroundColor: active ? colors.primaryBg : colors.card,
+                              borderColor: active ? colors.primary : colors.cardBorder,
+                              opacity: pressed ? 0.75 : 1,
+                            },
+                          ]}
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            void setCheckIntervalHours(opt.value);
+                          }}>
+                          <Text
+                            style={[
+                              styles.autoCheckPillText,
+                              { color: active ? colors.primary : colors.textSecondary },
+                            ]}>
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              </View>
+            )}
 
             {/* GitHub Project Link */}
             <Pressable
@@ -3190,6 +3350,15 @@ export default function SettingsScreen() {
               </Text>.
             </Text>
 
+            <Text selectable style={[styles.flaticonAttributionText, { color: colors.textMuted }]}>
+              App icon:{' '}
+              <Text
+                style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://www.flaticon.com/free-icons/watchlist')}>
+                Watchlist icons created by Osama Wajid Khan - Flaticon
+              </Text>
+            </Text>
+
             <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, width: '100%', marginVertical: 12 }]} />
 
             <Text selectable style={[styles.disclaimerText, { color: colors.textMuted }]}>
@@ -3212,7 +3381,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version 0.34.0 • Build 69 • Expo SDK 57
+              Version 0.35.0 • Build 70 • Expo SDK 57
             </Text>
           </View>
         )}
@@ -4411,6 +4580,87 @@ const styles = StyleSheet.create({
   githubButtonSub: {
     fontSize: 11,
     marginTop: 1,
+  },
+  updateDotBadge: {
+    position: 'absolute',
+    top: -1,
+    right: -2,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#ef4444',
+    borderWidth: 1.5,
+  },
+  updaterCard: {
+    width: '100%',
+    marginTop: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    gap: 10,
+  },
+  updateActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  updateActionLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  updateDotInline: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: '#ef4444',
+  },
+  updateActionTextCol: {
+    flex: 1,
+  },
+  updateActionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  updateActionSub: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  autoCheckSection: {
+    gap: 6,
+  },
+  autoCheckLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    paddingHorizontal: 2,
+  },
+  autoCheckPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  autoCheckPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  autoCheckPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  flaticonAttributionText: {
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
+    paddingHorizontal: 8,
+    marginTop: 8,
   },
   hapticDotsRow: {
     flexDirection: 'row',
