@@ -4,6 +4,7 @@ import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { TrackedItem } from '@/types/media';
+import { DeletedItemsMap } from '@/services/storage';
 
 export interface StorageMetrics {
   deviceTotalBytes: number;
@@ -23,6 +24,7 @@ export interface BackupData {
   exportedAt: string;
   itemCount: number;
   trackedItems: TrackedItem[];
+  deletedItems?: DeletedItemsMap;
   settings?: {
     showSeasonEpisodeImages?: boolean;
     showActorImages?: boolean;
@@ -177,15 +179,17 @@ export async function clearImageCache(): Promise<{ success: boolean; freedBytes:
 export async function exportWatchlistBackup(
   trackedItems: TrackedItem[],
   settings?: BackupData['settings'],
-  mode: 'files' | 'share' = 'files'
+  mode: 'files' | 'share' = 'files',
+  deletedItems?: DeletedItemsMap
 ): Promise<{ success: boolean; canceled?: boolean; fileName?: string; message?: string }> {
   try {
     const backup: BackupData = {
       app: 'BingeLog',
-      version: '0.35.0',
+      version: '0.36.0',
       exportedAt: new Date().toISOString(),
       itemCount: trackedItems.length,
       trackedItems,
+      ...(deletedItems && Object.keys(deletedItems).length > 0 ? { deletedItems } : {}),
       settings,
     };
 
@@ -256,6 +260,7 @@ export async function pickAndParseBackupFile(): Promise<{
   canceled?: boolean;
   success: boolean;
   items?: TrackedItem[];
+  deletedItems?: DeletedItemsMap;
   settings?: BackupData['settings'];
   error?: string;
 }> {
@@ -285,6 +290,7 @@ export async function pickAndParseBackupFile(): Promise<{
     }
 
     let items: TrackedItem[] = [];
+    let deletedItems: DeletedItemsMap | undefined;
     let settings: BackupData['settings'] | undefined;
 
     if (Array.isArray(parsed)) {
@@ -293,6 +299,9 @@ export async function pickAndParseBackupFile(): Promise<{
       const obj = parsed as Record<string, unknown>;
       if (Array.isArray(obj.trackedItems)) {
         items = obj.trackedItems as TrackedItem[];
+      }
+      if (obj.deletedItems && typeof obj.deletedItems === 'object' && !Array.isArray(obj.deletedItems)) {
+        deletedItems = obj.deletedItems as DeletedItemsMap;
       }
       if (obj.settings && typeof obj.settings === 'object') {
         settings = obj.settings as BackupData['settings'];
@@ -322,6 +331,7 @@ export async function pickAndParseBackupFile(): Promise<{
     return {
       success: true,
       items: validItems,
+      deletedItems,
       settings,
     };
   } catch (err) {

@@ -142,6 +142,7 @@ export default function SettingsScreen() {
     setApiKey,
     removeApiKey,
     trackedItems,
+    deletedItems,
     clearData,
     importTrackedItems,
     restoreFromAutoBackup,
@@ -583,7 +584,8 @@ export default function SettingsScreen() {
             showTrailers,
             sizingConfig,
           },
-          mode
+          mode,
+          deletedItems
         );
 
         if (res.canceled) {
@@ -645,7 +647,7 @@ export default function SettingsScreen() {
           {
             text: 'Merge with Library',
             onPress: async () => {
-              const count = await importTrackedItems(res.items!, 'merge');
+              const count = await importTrackedItems(res.items!, 'merge', res.deletedItems);
               await loadStorageMetrics();
               Alert.alert('Restore Complete', `Your library now contains ${count} items.`);
             },
@@ -663,7 +665,7 @@ export default function SettingsScreen() {
                     text: 'Replace All',
                     style: 'destructive',
                     onPress: async () => {
-                      const count = await importTrackedItems(res.items!, 'replace');
+                      const count = await importTrackedItems(res.items!, 'replace', res.deletedItems);
                       await loadStorageMetrics();
                       Alert.alert('Library Replaced', `Successfully restored ${count} items.`);
                     },
@@ -3381,7 +3383,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version 0.35.0 • Build 70 • Expo SDK 57
+              Version {currentAppVersion} • Build 71 • Expo SDK 57
             </Text>
           </View>
         )}

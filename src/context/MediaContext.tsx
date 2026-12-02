@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
-import { StorageService } from '@/services/storage';
+import { StorageService, DeletedItemsMap } from '@/services/storage';
 import { HapticsService, HapticIntensity } from '@/services/haptics';
 import { NotificationService } from '@/services/notifications';
 import { TMDBService } from '@/services/tmdb';
@@ -45,6 +45,7 @@ interface MediaContextType {
   setApiKey: (key: string) => Promise<boolean>;
   removeApiKey: () => Promise<boolean>;
   trackedItems: TrackedItem[];
+  deletedItems: DeletedItemsMap;
   isLoadingStorage: boolean;
   saveItem: (item: TrackedItem) => Promise<void>;
   saveItems: (items: TrackedItem[]) => Promise<void>;
@@ -52,7 +53,11 @@ interface MediaContextType {
   getTrackedStatus: (id: number, mediaType: MediaType) => TrackedItem | undefined;
   stats: MediaStats;
   clearData: () => Promise<void>;
-  importTrackedItems: (items: TrackedItem[], mode: 'merge' | 'replace') => Promise<number>;
+  importTrackedItems: (
+    items: TrackedItem[],
+    mode: 'merge' | 'replace',
+    incomingDeletedItems?: DeletedItemsMap
+  ) => Promise<number>;
   restoreFromAutoBackup: (source?: 'latest' | 'prev') => Promise<number>;
 
   // Display toggles
@@ -149,6 +154,7 @@ const MediaContext = createContext<MediaContextType | undefined>(undefined);
 export function MediaProvider({ children }: { children: React.ReactNode }) {
   const [apiKey, setApiKeyState] = useState<string | null>(null);
   const [trackedItems, setTrackedItems] = useState<TrackedItem[]>([]);
+  const [deletedItems, setDeletedItems] = useState<DeletedItemsMap>({});
   const [showSeasonEpisodeImages, setShowSeasonEpisodeImagesState] = useState(true);
   const [showActorImages, setShowActorImagesState] = useState(true);
   const [showAllCast, setShowAllCastState] = useState(false);
@@ -197,6 +203,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         const [
           savedKey,
           savedItems,
+          savedDeletedItems,
           savedSeasonEpImages,
           savedActorImages,
           savedAllCast,
@@ -228,6 +235,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         ] = await Promise.all([
           StorageService.getApiKey(),
           StorageService.getTrackedItems(),
+          StorageService.getDeletedItems(),
           StorageService.getShowSeasonEpisodeImages(),
           StorageService.getShowActorImages(),
           StorageService.getShowAllCast(),
@@ -313,6 +321,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         });
 
         setTrackedItems(activeItems);
+        setDeletedItems(savedDeletedItems || {});
         setIsLoadingStorage(false);
 
         if (holdBackfillChanged && activeItems.length > 0) {
@@ -539,6 +548,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
   const saveItem = async (item: TrackedItem): Promise<void> => {
     const updated = await StorageService.saveTrackedItem(item);
     setTrackedItems(updated);
+    setDeletedItems(await StorageService.getDeletedItems());
     await NotificationService.scheduleRelease(item, {
       enabled: deviceNotificationsEnabled,
       hour: notificationHour,
@@ -557,6 +567,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
   const saveItems = async (items: TrackedItem[]): Promise<void> => {
     const updated = await StorageService.saveTrackedItems(items);
     setTrackedItems(updated);
+    setDeletedItems(await StorageService.getDeletedItems());
     const count = await NotificationService.syncAll(updated, {
       enabled: deviceNotificationsEnabled,
       hour: notificationHour,
@@ -574,6 +585,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
   const removeItem = async (id: number, mediaType: MediaType): Promise<void> => {
     const updated = await StorageService.removeTrackedItem(id, mediaType);
     setTrackedItems(updated);
+    setDeletedItems(await StorageService.getDeletedItems());
     await NotificationService.cancelRelease(mediaType, id);
     const count = await NotificationService.getScheduledCount();
     setScheduledNotificationsCount(count);
@@ -586,13 +598,19 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
   const clearData = async (): Promise<void> => {
     await StorageService.clearAllData();
     setTrackedItems([]);
+    setDeletedItems({});
     await NotificationService.cancelAll();
     setScheduledNotificationsCount(0);
   };
 
-  const importTrackedItems = async (items: TrackedItem[], mode: 'merge' | 'replace'): Promise<number> => {
-    const updated = await StorageService.importTrackedItems(items, mode);
+  const importTrackedItems = async (
+    items: TrackedItem[],
+    mode: 'merge' | 'replace',
+    incomingDeletedItems?: DeletedItemsMap
+  ): Promise<number> => {
+    const updated = await StorageService.importTrackedItems(items, mode, incomingDeletedItems);
     setTrackedItems(updated);
+    setDeletedItems(await StorageService.getDeletedItems());
     const count = await NotificationService.syncAll(updated, {
       enabled: deviceNotificationsEnabled,
       hour: notificationHour,
@@ -612,6 +630,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
     const restored = await StorageService.restoreFromAutoBackup(source);
     if (!restored) return 0;
     setTrackedItems(restored);
+    setDeletedItems(await StorageService.getDeletedItems());
     const count = await NotificationService.syncAll(restored, {
       enabled: deviceNotificationsEnabled,
       hour: notificationHour,
@@ -1095,6 +1114,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         setApiKey,
         removeApiKey,
         trackedItems,
+        deletedItems,
         isLoadingStorage,
         saveItem,
         saveItems,

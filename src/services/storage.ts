@@ -80,15 +80,55 @@ const STORAGE_KEYS = {
   STREAMING_REGION_STRATEGY: '@pmt_streaming_region_strategy',
   CUSTOM_STREAMING_REGION: '@pmt_custom_streaming_region',
   INSIGHTS_LAYOUT: '@pmt_insights_layout',
+  DELETED_ITEMS: '@pmt_deleted_items',
 };
+
+export type DeletedItemsMap = Record<string, string>;
 
 const CHUNK_ITEMS_SIZE = 25;
 const SAFE_MONOLITH_BYTE_LIMIT = 900_000; // ~900 KB, well under Android 2 MB CursorWindow limit
+const MAX_DELETED_ITEMS_BYTES = 5 * 1024 * 1024; // 5 MB safety cap
 const AUTO_BACKUP_LATEST_FILENAME = 'bingelog-auto-backup-latest.json';
 const AUTO_BACKUP_PREV_FILENAME = 'bingelog-auto-backup-prev.json';
 
 let inMemoryItemsCache: TrackedItem[] | null = null;
+let inMemoryDeletedItemsCache: DeletedItemsMap | null = null;
 let lastReadFailed = false;
+
+/**
+ * Keeps the full deletion history with no time expiry.
+ * Only trims the oldest entries if the serialized log exceeds maxBytes (default 5 MB).
+ */
+export function pruneDeletedItemsBySize(
+  map: DeletedItemsMap,
+  maxBytes: number = MAX_DELETED_ITEMS_BYTES
+): DeletedItemsMap {
+  if (!map || typeof map !== 'object') return {};
+  const clean: DeletedItemsMap = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (typeof v === 'string' && v.length > 0) {
+      clean[k] = v;
+    }
+  }
+  if (JSON.stringify(clean).length <= maxBytes) {
+    return clean;
+  }
+
+  const targetBytes = Math.floor(maxBytes * 0.95);
+  const sorted = Object.entries(clean).sort(
+    (a, b) => (Date.parse(a[1]) || 0) - (Date.parse(b[1]) || 0)
+  );
+  let dropCount = 0;
+  let result: DeletedItemsMap = { ...clean };
+  while (dropCount < sorted.length && JSON.stringify(result).length > targetBytes) {
+    // Drop in small batches if huge to avoid quadratic stringify work
+    const step = sorted.length - dropCount > 200 ? 50 : 1;
+    for (let i = 0; i < step && dropCount < sorted.length; i++, dropCount++) {
+      delete result[sorted[dropCount][0]];
+    }
+  }
+  return result;
+}
 
 function sanitizeTrackedItemsArray(raw: unknown): TrackedItem[] {
   if (!Array.isArray(raw)) return [];
@@ -403,6 +443,13 @@ export const StorageService = {
       }
 
       await persistTrackedItemsMultiLayer(updated);
+      const deleted = await this.getDeletedItems();
+      const key = `${item.mediaType}_${item.id}`;
+      if (deleted[key]) {
+        const nextDeleted = { ...deleted };
+        delete nextDeleted[key];
+        await this.saveDeletedItems(nextDeleted);
+      }
       return updated;
     } catch (e) {
       console.error('Failed to save tracked item', e);
@@ -432,6 +479,21 @@ export const StorageService = {
       });
       const updated = Array.from(updatedMap.values());
       await persistTrackedItemsMultiLayer(updated);
+
+      const deleted = await this.getDeletedItems();
+      let deletedChanged = false;
+      const nextDeleted = { ...deleted };
+      for (const i of items) {
+        const key = `${i.mediaType}_${i.id}`;
+        if (nextDeleted[key]) {
+          delete nextDeleted[key];
+          deletedChanged = true;
+        }
+      }
+      if (deletedChanged) {
+        await this.saveDeletedItems(nextDeleted);
+      }
+
       return updated;
     } catch (e) {
       console.error('Failed to save tracked items batch', e);
@@ -447,11 +509,58 @@ export const StorageService = {
         (i) => !(i.id === id && i.mediaType === mediaType)
       );
       await persistTrackedItemsMultiLayer(filtered);
+
+      const deleted = await this.getDeletedItems();
+      const nextDeleted: DeletedItemsMap = {
+        ...deleted,
+        [`${mediaType}_${id}`]: new Date().toISOString(),
+      };
+      await this.saveDeletedItems(nextDeleted);
+
       return filtered;
     } catch (e) {
       console.error('Failed to remove tracked item', e);
       throw e;
     }
+  },
+
+  async getDeletedItems(): Promise<DeletedItemsMap> {
+    if (inMemoryDeletedItemsCache !== null) {
+      return inMemoryDeletedItemsCache;
+    }
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.DELETED_ITEMS);
+      if (!raw) {
+        inMemoryDeletedItemsCache = {};
+        return {};
+      }
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        inMemoryDeletedItemsCache = {};
+        return {};
+      }
+      const clean = pruneDeletedItemsBySize(parsed as DeletedItemsMap);
+      inMemoryDeletedItemsCache = clean;
+      return clean;
+    } catch (e) {
+      console.error('Failed to read deleted items log', e);
+      return inMemoryDeletedItemsCache || {};
+    }
+  },
+
+  async saveDeletedItems(map: DeletedItemsMap): Promise<DeletedItemsMap> {
+    const clean = pruneDeletedItemsBySize(map);
+    inMemoryDeletedItemsCache = clean;
+    try {
+      if (Object.keys(clean).length === 0) {
+        await AsyncStorage.removeItem(STORAGE_KEYS.DELETED_ITEMS);
+      } else {
+        await AsyncStorage.setItem(STORAGE_KEYS.DELETED_ITEMS, JSON.stringify(clean));
+      }
+    } catch (e) {
+      console.error('Failed to persist deleted items log', e);
+    }
+    return clean;
   },
 
   async getAutoBackupInfo(): Promise<AutoBackupInfo> {
@@ -482,6 +591,19 @@ export const StorageService = {
     }
 
     await persistTrackedItemsMultiLayer(target.items);
+    const deleted = await this.getDeletedItems();
+    const nextDeleted = { ...deleted };
+    let changed = false;
+    for (const item of target.items) {
+      const key = `${item.mediaType}_${item.id}`;
+      if (nextDeleted[key]) {
+        delete nextDeleted[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      await this.saveDeletedItems(nextDeleted);
+    }
     return target.items;
   },
 
@@ -729,7 +851,11 @@ export const StorageService = {
     }
   },
 
-  async importTrackedItems(items: TrackedItem[], mode: 'merge' | 'replace'): Promise<TrackedItem[]> {
+  async importTrackedItems(
+    items: TrackedItem[],
+    mode: 'merge' | 'replace',
+    incomingDeletedItems?: DeletedItemsMap
+  ): Promise<TrackedItem[]> {
     try {
       let finalItems: TrackedItem[] = [];
       if (mode === 'replace') {
@@ -776,6 +902,35 @@ export const StorageService = {
       }
 
       await persistTrackedItemsMultiLayer(finalItems);
+
+      const currentDeleted = await this.getDeletedItems();
+      const nextDeleted: DeletedItemsMap =
+        mode === 'replace' && incomingDeletedItems !== undefined
+          ? { ...incomingDeletedItems }
+          : { ...currentDeleted };
+
+      if (mode === 'merge' && incomingDeletedItems) {
+        for (const [key, ts] of Object.entries(incomingDeletedItems)) {
+          const prevTs = nextDeleted[key];
+          if (!prevTs || (Date.parse(ts) || 0) > (Date.parse(prevTs) || 0)) {
+            nextDeleted[key] = ts;
+          }
+        }
+      }
+
+      let deletedChanged = incomingDeletedItems !== undefined;
+      for (const item of finalItems) {
+        const key = `${item.mediaType}_${item.id}`;
+        if (nextDeleted[key]) {
+          delete nextDeleted[key];
+          deletedChanged = true;
+        }
+      }
+
+      if (deletedChanged) {
+        await this.saveDeletedItems(nextDeleted);
+      }
+
       return finalItems;
     } catch (e) {
       console.error('Failed to import tracked items', e);
@@ -1191,10 +1346,12 @@ export const StorageService = {
       await AsyncStorage.multiRemove([
         STORAGE_KEYS.TRACKED_ITEMS,
         STORAGE_KEYS.TRACKED_ITEMS_MANIFEST,
+        STORAGE_KEYS.DELETED_ITEMS,
         ...chunkKeys,
       ]);
       await AsyncStorage.setItem(STORAGE_KEYS.INTENTIONALLY_CLEARED, 'true');
       inMemoryItemsCache = [];
+      inMemoryDeletedItemsCache = {};
       lastReadFailed = false;
       return true;
     } catch (e) {

@@ -65,7 +65,7 @@ interface GitHubReleaseItem {
 }
 
 export function getCurrentAppVersion(): string {
-  return Constants.expoConfig?.version || '0.35.0';
+  return Constants.expoConfig?.version || '0.36.0';
 }
 
 export function parseSemver(version: string): [number, number, number] {

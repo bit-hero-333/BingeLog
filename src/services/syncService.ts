@@ -1,6 +1,7 @@
 import LZString from 'lz-string';
 import { TrackedItem, SizingConfig, DateFormatOption } from '@/types/media';
 import { HapticIntensity } from '@/services/haptics';
+import { DeletedItemsMap, pruneDeletedItemsBySize } from '@/services/storage';
 
 export interface SyncSettingsPayload {
   showSeasonEpisodeImages?: boolean;
@@ -19,7 +20,49 @@ export interface SyncPayload {
   deviceLabel?: string;
   itemCount: number;
   trackedItems: TrackedItem[];
+  deletedItems?: DeletedItemsMap;
   settings?: SyncSettingsPayload;
+}
+
+export interface SyncManifestEntry {
+  key: string;
+  id: number;
+  mediaType: 'movie' | 'tv';
+  title: string;
+  checksum: string;
+  updatedAt: string;
+}
+
+export interface SyncManifestPayload {
+  app: 'BingeLog';
+  kind: 'manifest';
+  version: string;
+  timestamp: string;
+  deviceLabel?: string;
+  itemCount: number;
+  manifest: SyncManifestEntry[];
+  deletedItems: DeletedItemsMap;
+  settings?: SyncSettingsPayload;
+}
+
+export interface SyncDeltaRequestPayload {
+  app: 'BingeLog';
+  kind: 'delta_request';
+  version: string;
+  timestamp: string;
+  mode: 'merge' | 'replace';
+  needKeys: string[];
+  itemsForA: TrackedItem[];
+  deletedItems: DeletedItemsMap;
+}
+
+export interface SyncDeltaResponsePayload {
+  app: 'BingeLog';
+  kind: 'delta_response';
+  version: string;
+  timestamp: string;
+  itemsForB: TrackedItem[];
+  deletedItems: DeletedItemsMap;
 }
 
 export interface SyncDiffSummary {
@@ -27,10 +70,16 @@ export interface SyncDiffSummary {
   newItemsCount: number;
   updatedItemsCount: number;
   unchangedItemsCount: number;
+  removedItemsCount: number;
   newItemsTitles: string[];
   updatedItemsTitles: string[];
+  removedItemsTitles: string[];
   sendingBackNewCount?: number;
   sendingBackUpdatedCount?: number;
+  sendingBackRemovedCount?: number;
+  needKeysForMerge?: string[];
+  needKeysForReplace?: string[];
+  itemsForA?: TrackedItem[];
 }
 
 export interface ChunkPayload {
@@ -166,31 +215,129 @@ function getReplyTopicName(code: string): string {
 }
 
 /**
- * Build the full sync payload from current state
+ * Format delta topic name for ephemeral ntfy third-hop channel (Device A -> Device B delta response)
  */
-export function buildSyncPayload(
+function getDeltaTopicName(code: string): string {
+  const clean = normalizeSyncCode(code);
+  return `bingelog_sync_${clean}_delta`;
+}
+
+function fnv1a32(input: string, seed: number): string {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+function sortedRecordEntries(rec?: Record<string, unknown>): [string, unknown][] {
+  if (!rec) return [];
+  return Object.keys(rec)
+    .sort()
+    .map((k) => [k, rec[k]]);
+}
+
+/**
+ * Computes a deterministic 16-char content checksum across all synced fields of a TrackedItem.
+ * Any change to status, scores, notes, episode checks, timestamps, or individual ratings changes the checksum.
+ */
+export function computeItemChecksum(item: TrackedItem): string {
+  const canonical = JSON.stringify({
+    id: item.id,
+    m: item.mediaType,
+    t: item.title || '',
+    p: item.posterPath || '',
+    y: item.releaseYear || '',
+    s: item.status,
+    sc: item.userScore || 0,
+    cp: item.currentProgress || 0,
+    tp: item.totalProgress || 0,
+    te: item.totalEpisodes || 0,
+    ts: item.totalSeasons || 0,
+    rm: item.runtimeMinutes || 0,
+    mw: item.minutesWatched || 0,
+    rc: item.rewatchCount || 0,
+    iap: item.isAlsoPlanned ? 1 : 0,
+    ohd: item.onHoldDays || 0,
+    ohs: item.onHoldStartedAt || '',
+    ad: item.addedAt || '',
+    sa: item.startedAt || '',
+    fa: item.finishedAt || '',
+    lw: item.lastWatchedAt || '',
+    ua: item.updatedAt || '',
+    n: (item.notes || '').trim(),
+    wk: [...(item.watchedEpisodeKeys || [])].sort(),
+    eh: sortedRecordEntries(item.watchedEpisodesHistory),
+    sh: sortedRecordEntries(item.watchedSeasonsHistory),
+    er: sortedRecordEntries(item.episodeRatings),
+    sr: sortedRecordEntries(item.seasonRatings),
+    se: (item.seasons || []).map((sec) => [sec.seasonNumber, sec.episodes?.length || 0]),
+  });
+
+  return `${fnv1a32(canonical, 0x811c9dc5)}${fnv1a32(canonical, 0x9e3779b9)}`;
+}
+
+/**
+ * Build the compact Option B manifest payload (item keys, checksums, updatedAt, deletion tombstones)
+ */
+export function buildSyncManifestPayload(
   trackedItems: TrackedItem[],
+  deletedItems: DeletedItemsMap = {},
   settings?: SyncSettingsPayload,
   deviceLabel?: string
-): SyncPayload {
+): SyncManifestPayload {
+  const manifest: SyncManifestEntry[] = trackedItems.map((item) => ({
+    key: `${item.mediaType}_${item.id}`,
+    id: item.id,
+    mediaType: item.mediaType,
+    title: item.title,
+    checksum: computeItemChecksum(item),
+    updatedAt: item.updatedAt || '',
+  }));
+
   return {
     app: 'BingeLog',
-    version: '0.35.0',
+    kind: 'manifest',
+    version: '0.36.0',
     timestamp: new Date().toISOString(),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
-    trackedItems,
+    manifest,
+    deletedItems,
     settings,
   };
 }
 
-async function sendRelayPayloadToTopic(
+/**
+ * Build the full sync payload from current state (used for Offline QR and legacy fallback)
+ */
+export function buildSyncPayload(
+  trackedItems: TrackedItem[],
+  settings?: SyncSettingsPayload,
+  deviceLabel?: string,
+  deletedItems?: DeletedItemsMap
+): SyncPayload {
+  return {
+    app: 'BingeLog',
+    version: '0.36.0',
+    timestamp: new Date().toISOString(),
+    deviceLabel: deviceLabel || 'BingeLog Device',
+    itemCount: trackedItems.length,
+    trackedItems,
+    ...(deletedItems && Object.keys(deletedItems).length > 0 ? { deletedItems } : {}),
+    settings,
+  };
+}
+
+async function sendRelayObjectToTopic(
   topic: string,
-  payload: SyncPayload,
-  titlePrefix: string
+  obj: object,
+  titlePrefix: string,
+  summaryLabel: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const jsonStr = JSON.stringify(payload);
+    const jsonStr = JSON.stringify(obj);
     const compressed = LZString.compressToBase64(jsonStr);
 
     const parts: string[] = [];
@@ -223,8 +370,8 @@ async function sendRelayPayloadToTopic(
           headers: {
             Title:
               total > 1
-                ? `${titlePrefix} (${payload.itemCount} items, part ${part}/${total})`
-                : `${titlePrefix} (${payload.itemCount} items)`,
+                ? `${titlePrefix} (${summaryLabel}, part ${part}/${total})`
+                : `${titlePrefix} (${summaryLabel})`,
             Filename: total > 1 ? `bingelog-sync-p${part}.json` : 'bingelog-sync.json',
             Priority: 'high',
             'Content-Type': 'application/json',
@@ -254,23 +401,78 @@ async function sendRelayPayloadToTopic(
 }
 
 /**
- * Send compressed (and automatically chunked if huge) payload through ephemeral relay (ntfy.sh)
+ * Send Option B compact manifest over primary relay topic (Device A -> Device B)
+ */
+export async function sendRelayManifest(
+  code: string,
+  manifest: SyncManifestPayload
+): Promise<{ success: boolean; error?: string }> {
+  return sendRelayObjectToTopic(
+    getTopicName(code),
+    manifest,
+    'BingeLog Manifest',
+    `${manifest.itemCount} items`
+  );
+}
+
+/**
+ * Send Option B delta request & B's changes over reply topic (Device B -> Device A)
+ */
+export async function sendRelayDeltaRequest(
+  code: string,
+  request: SyncDeltaRequestPayload
+): Promise<{ success: boolean; error?: string }> {
+  return sendRelayObjectToTopic(
+    getReplyTopicName(code),
+    request,
+    'BingeLog Delta Request',
+    `${request.needKeys.length} needed, ${request.itemsForA.length} sent`
+  );
+}
+
+/**
+ * Send Option B resolved items back to Device B over delta topic (Device A -> Device B)
+ */
+export async function sendRelayDeltaResponse(
+  code: string,
+  response: SyncDeltaResponsePayload
+): Promise<{ success: boolean; error?: string }> {
+  return sendRelayObjectToTopic(
+    getDeltaTopicName(code),
+    response,
+    'BingeLog Delta Response',
+    `${response.itemsForB.length} items`
+  );
+}
+
+/**
+ * Send compressed (and automatically chunked if huge) full payload through ephemeral relay (ntfy.sh)
  */
 export async function sendRelayPayload(
   code: string,
   payload: SyncPayload
 ): Promise<{ success: boolean; error?: string }> {
-  return sendRelayPayloadToTopic(getTopicName(code), payload, 'BingeLog Sync');
+  return sendRelayObjectToTopic(
+    getTopicName(code),
+    payload,
+    'BingeLog Sync',
+    `${payload.itemCount} items`
+  );
 }
 
 /**
- * Send merged library back to sender over companion reply channel
+ * Send legacy full merged library back to sender over companion reply channel
  */
 export async function sendRelayReply(
   code: string,
   payload: SyncPayload
 ): Promise<{ success: boolean; error?: string }> {
-  return sendRelayPayloadToTopic(getReplyTopicName(code), payload, 'BingeLog Sync Reply');
+  return sendRelayObjectToTopic(
+    getReplyTopicName(code),
+    payload,
+    'BingeLog Sync Reply',
+    `${payload.itemCount} items`
+  );
 }
 
 async function extractRelayMessageJson(msg: any, signal: AbortSignal): Promise<any> {
@@ -289,16 +491,16 @@ async function extractRelayMessageJson(msg: any, signal: AbortSignal): Promise<a
   return null;
 }
 
-type FetchTopicResult =
+type FetchObjectResult =
   | { status: 'empty' }
   | { status: 'incomplete'; collected: number; total: number }
-  | { status: 'ready'; payload: SyncPayload }
+  | { status: 'ready'; data: any }
   | { status: 'error'; error: string };
 
-async function fetchRelayPayloadFromTopic(
+async function fetchRelayObjectFromTopic(
   topic: string,
   timeoutMs: number
-): Promise<FetchTopicResult> {
+): Promise<FetchObjectResult> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -398,21 +600,15 @@ async function fetchRelayPayloadFromTopic(
       }
 
       try {
-        const parsedPayload = JSON.parse(decompressedJson);
-        const validated = validateAndReturnPayload(parsedPayload);
-        return validated.success && validated.payload
-          ? { status: 'ready', payload: validated.payload }
-          : { status: 'error', error: validated.error || 'Invalid sync payload.' };
+        const parsedObj = JSON.parse(decompressedJson);
+        return { status: 'ready', data: parsedObj };
       } catch {
         return { status: 'error', error: 'Decompressed payload is not valid JSON.' };
       }
     }
 
-    // Legacy uncompressed format (backwards compatibility with older clients)
-    const validated = validateAndReturnPayload(latestData);
-    return validated.success && validated.payload
-      ? { status: 'ready', payload: validated.payload }
-      : { status: 'error', error: validated.error || 'Invalid sync payload.' };
+    // Uncompressed JSON object (legacy clients)
+    return { status: 'ready', data: latestData };
   } catch (err: any) {
     return {
       status: 'error',
@@ -423,16 +619,47 @@ async function fetchRelayPayloadFromTopic(
   }
 }
 
+function isManifestPayload(data: any): data is SyncManifestPayload {
+  return Boolean(data && typeof data === 'object' && data.kind === 'manifest' && Array.isArray(data.manifest));
+}
+
+function isDeltaRequestPayload(data: any): data is SyncDeltaRequestPayload {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      data.kind === 'delta_request' &&
+      Array.isArray(data.needKeys) &&
+      Array.isArray(data.itemsForA)
+  );
+}
+
+function isDeltaResponsePayload(data: any): data is SyncDeltaResponsePayload {
+  return Boolean(data && typeof data === 'object' && data.kind === 'delta_response' && Array.isArray(data.itemsForB));
+}
+
 /**
- * Fetch payload from ephemeral relay (ntfy.sh), supporting compressed/chunked v2 and legacy raw v1
+ * Fetch initial relay message from Channel 1 (supports Option B manifest and legacy full snapshot)
  */
-export async function fetchRelayPayload(
+export async function fetchRelayInitial(
   code: string,
   timeoutMs = 25000
-): Promise<{ success: boolean; payload?: SyncPayload; error?: string }> {
-  const result = await fetchRelayPayloadFromTopic(getTopicName(code), timeoutMs);
+): Promise<{
+  success: boolean;
+  kind?: 'manifest' | 'full';
+  manifest?: SyncManifestPayload;
+  payload?: SyncPayload;
+  error?: string;
+}> {
+  const result = await fetchRelayObjectFromTopic(getTopicName(code), timeoutMs);
   if (result.status === 'ready') {
-    return { success: true, payload: result.payload };
+    if (isManifestPayload(result.data)) {
+      return { success: true, kind: 'manifest', manifest: result.data };
+    }
+    const validated = validateAndReturnPayload(result.data);
+    if (validated.success && validated.payload) {
+      return { success: true, kind: 'full', payload: validated.payload };
+    }
+    return { success: false, error: validated.error || 'Invalid sync payload.' };
   }
   if (result.status === 'empty') {
     return {
@@ -450,15 +677,69 @@ export async function fetchRelayPayload(
 }
 
 /**
- * Non-blocking poll on companion reply channel so sender receives merged library back automatically
+ * Fetch payload from ephemeral relay (legacy wrapper preserving existing API)
+ */
+export async function fetchRelayPayload(
+  code: string,
+  timeoutMs = 25000
+): Promise<{ success: boolean; payload?: SyncPayload; error?: string }> {
+  const res = await fetchRelayInitial(code, timeoutMs);
+  if (res.success && res.kind === 'full' && res.payload) {
+    return { success: true, payload: res.payload };
+  }
+  if (res.success && res.kind === 'manifest') {
+    return { success: false, error: 'Received manifest instead of full payload.' };
+  }
+  return { success: false, error: res.error };
+}
+
+/**
+ * Non-blocking poll on Channel 2 (_reply): receives Option B delta_request or legacy full snapshot
  */
 export async function pollRelayReply(
   code: string,
   timeoutMs = 8000
-): Promise<{ found: boolean; payload?: SyncPayload; error?: string }> {
-  const result = await fetchRelayPayloadFromTopic(getReplyTopicName(code), timeoutMs);
+): Promise<{
+  found: boolean;
+  kind?: 'delta_request' | 'full';
+  request?: SyncDeltaRequestPayload;
+  payload?: SyncPayload;
+  error?: string;
+}> {
+  const result = await fetchRelayObjectFromTopic(getReplyTopicName(code), timeoutMs);
   if (result.status === 'ready') {
-    return { found: true, payload: result.payload };
+    if (isDeltaRequestPayload(result.data)) {
+      return { found: true, kind: 'delta_request', request: result.data };
+    }
+    const validated = validateAndReturnPayload(result.data);
+    if (validated.success && validated.payload) {
+      return { found: true, kind: 'full', payload: validated.payload };
+    }
+    return { found: false, error: validated.error || 'Invalid reply payload.' };
+  }
+  if (result.status === 'empty' || result.status === 'incomplete') {
+    return { found: false };
+  }
+  return { found: false, error: result.error };
+}
+
+/**
+ * Non-blocking poll on Channel 3 (_delta): Device B receives requested changed items from Device A
+ */
+export async function pollRelayDeltaResponse(
+  code: string,
+  timeoutMs = 10000
+): Promise<{
+  found: boolean;
+  response?: SyncDeltaResponsePayload;
+  error?: string;
+}> {
+  const result = await fetchRelayObjectFromTopic(getDeltaTopicName(code), timeoutMs);
+  if (result.status === 'ready') {
+    if (isDeltaResponsePayload(result.data)) {
+      return { found: true, response: result.data };
+    }
+    return { found: false, error: 'Invalid delta response structure.' };
   }
   if (result.status === 'empty' || result.status === 'incomplete') {
     return { found: false };
@@ -517,6 +798,9 @@ export function compressPayloadForQr(payload: SyncPayload): string {
       er: item.episodeRatings && Object.keys(item.episodeRatings).length > 0 ? item.episodeRatings : undefined,
       sr: item.seasonRatings && Object.keys(item.seasonRatings).length > 0 ? item.seasonRatings : undefined,
     })),
+    ...(payload.deletedItems && Object.keys(payload.deletedItems).length > 0
+      ? { del: payload.deletedItems }
+      : {}),
     s: payload.settings,
   };
 
@@ -570,11 +854,12 @@ export function decompressQrPayload(compressedStr: string): SyncPayload | null {
 
       return {
         app: 'BingeLog',
-        version: '0.1.12',
+        version: '0.36.0',
         timestamp: raw.t || new Date().toISOString(),
         deviceLabel: raw.d,
         itemCount: trackedItems.length,
         trackedItems,
+        ...(raw.del && typeof raw.del === 'object' ? { deletedItems: raw.del as DeletedItemsMap } : {}),
         settings: raw.s,
       };
     }
@@ -676,11 +961,133 @@ function computePairCounts(a: TrackedItem, b: TrackedItem) {
 }
 
 /**
- * Compare local and incoming items symmetrically to show a clear bidirectional diff
+ * Merge two deletion tombstone maps, keeping the latest deletion timestamp per key.
+ */
+export function mergeDeletedItems(
+  a?: DeletedItemsMap,
+  b?: DeletedItemsMap
+): DeletedItemsMap {
+  const merged: DeletedItemsMap = {};
+  for (const map of [a, b]) {
+    if (!map) continue;
+    for (const [key, ts] of Object.entries(map)) {
+      if (typeof ts !== 'string' || !ts) continue;
+      const prevTs = merged[key];
+      if (!prevTs || (Date.parse(ts) || 0) > (Date.parse(prevTs) || 0)) {
+        merged[key] = ts;
+      }
+    }
+  }
+  return pruneDeletedItemsBySize(merged);
+}
+
+/**
+ * Option B diff computation: compares Device A's compact manifest & deletion log against Device B's local state.
+ * Computes exact keys needed from A and items on B that need to be sent to A, skipping all identical titles.
+ */
+export function compareManifestWithLocal(
+  localItems: TrackedItem[],
+  localDeletedItems: DeletedItemsMap,
+  manifestPayload: SyncManifestPayload
+): SyncDiffSummary {
+  const localMap = new Map<string, TrackedItem>();
+  for (const item of localItems) {
+    localMap.set(`${item.mediaType}_${item.id}`, item);
+  }
+
+  const manifestMap = new Map<string, SyncManifestEntry>();
+  for (const entry of manifestPayload.manifest) {
+    manifestMap.set(entry.key, entry);
+  }
+
+  const aDeleted = manifestPayload.deletedItems || {};
+  const bDeleted = localDeletedItems || {};
+
+  let newItemsCount = 0;
+  let updatedItemsCount = 0;
+  let unchangedItemsCount = 0;
+  let removedItemsCount = 0;
+  let sendingBackNewCount = 0;
+  let sendingBackUpdatedCount = 0;
+  let sendingBackRemovedCount = 0;
+
+  const newItemsTitles: string[] = [];
+  const updatedItemsTitles: string[] = [];
+  const removedItemsTitles: string[] = [];
+  const needKeysForMerge: string[] = [];
+  const needKeysForReplace: string[] = [];
+  const itemsForA: TrackedItem[] = [];
+
+  for (const entry of manifestPayload.manifest) {
+    const existing = localMap.get(entry.key);
+
+    if (!existing) {
+      needKeysForReplace.push(entry.key);
+      const bDelTs = Date.parse(bDeleted[entry.key] || '') || 0;
+      const aUpdTs = Date.parse(entry.updatedAt || '') || 0;
+      if (bDelTs > aUpdTs) {
+        sendingBackRemovedCount++;
+      } else {
+        newItemsCount++;
+        newItemsTitles.push(entry.title);
+        needKeysForMerge.push(entry.key);
+      }
+    } else {
+      const localChecksum = computeItemChecksum(existing);
+      if (localChecksum === entry.checksum) {
+        unchangedItemsCount++;
+      } else {
+        updatedItemsCount++;
+        updatedItemsTitles.push(existing.title || entry.title);
+        sendingBackUpdatedCount++;
+        needKeysForMerge.push(entry.key);
+        needKeysForReplace.push(entry.key);
+        itemsForA.push(existing);
+      }
+    }
+  }
+
+  for (const local of localItems) {
+    const key = `${local.mediaType}_${local.id}`;
+    if (!manifestMap.has(key)) {
+      const aDelTs = Date.parse(aDeleted[key] || '') || 0;
+      const bUpdTs = Date.parse(local.updatedAt || '') || 0;
+      if (aDelTs > bUpdTs) {
+        removedItemsCount++;
+        removedItemsTitles.push(local.title);
+      } else {
+        sendingBackNewCount++;
+        itemsForA.push(local);
+      }
+    }
+  }
+
+  return {
+    totalIncoming: manifestPayload.itemCount,
+    newItemsCount,
+    updatedItemsCount,
+    unchangedItemsCount,
+    removedItemsCount,
+    newItemsTitles,
+    updatedItemsTitles,
+    removedItemsTitles,
+    sendingBackNewCount,
+    sendingBackUpdatedCount,
+    sendingBackRemovedCount,
+    needKeysForMerge,
+    needKeysForReplace,
+    itemsForA,
+  };
+}
+
+/**
+ * Compare local and incoming items symmetrically (used for Offline QR & legacy full payloads)
  */
 export function compareLibraries(
   localItems: TrackedItem[],
-  incomingItems: TrackedItem[]
+  incomingItems: TrackedItem[],
+  localDeletedItems: DeletedItemsMap = {},
+  incomingDeletedItems: DeletedItemsMap = {}
 ): SyncDiffSummary {
   const localMap = new Map<string, TrackedItem>();
   localItems.forEach((i) => localMap.set(`${i.mediaType}_${i.id}`, i));
@@ -691,17 +1098,26 @@ export function compareLibraries(
   let newItemsCount = 0;
   let updatedItemsCount = 0;
   let unchangedItemsCount = 0;
+  let removedItemsCount = 0;
   let sendingBackUpdatedCount = 0;
+  let sendingBackRemovedCount = 0;
   const newItemsTitles: string[] = [];
   const updatedItemsTitles: string[] = [];
+  const removedItemsTitles: string[] = [];
 
   for (const inc of incomingItems) {
     const key = `${inc.mediaType}_${inc.id}`;
     const existing = localMap.get(key);
 
     if (!existing) {
-      newItemsCount++;
-      newItemsTitles.push(inc.title);
+      const bDelTs = Date.parse(localDeletedItems[key] || '') || 0;
+      const aUpdTs = Date.parse(inc.updatedAt || '') || 0;
+      if (bDelTs > aUpdTs) {
+        sendingBackRemovedCount++;
+      } else {
+        newItemsCount++;
+        newItemsTitles.push(inc.title);
+      }
     } else {
       const { incomingUpdatesLocal, localUpdatesIncoming } = computePairCounts(existing, inc);
       if (incomingUpdatesLocal) {
@@ -718,8 +1134,16 @@ export function compareLibraries(
 
   let sendingBackNewCount = 0;
   for (const local of localItems) {
-    if (!incomingMap.has(`${local.mediaType}_${local.id}`)) {
-      sendingBackNewCount++;
+    const key = `${local.mediaType}_${local.id}`;
+    if (!incomingMap.has(key)) {
+      const aDelTs = Date.parse(incomingDeletedItems[key] || '') || 0;
+      const bUpdTs = Date.parse(local.updatedAt || '') || 0;
+      if (aDelTs > bUpdTs) {
+        removedItemsCount++;
+        removedItemsTitles.push(local.title);
+      } else {
+        sendingBackNewCount++;
+      }
     }
   }
 
@@ -728,10 +1152,13 @@ export function compareLibraries(
     newItemsCount,
     updatedItemsCount,
     unchangedItemsCount,
+    removedItemsCount,
     newItemsTitles,
     updatedItemsTitles,
+    removedItemsTitles,
     sendingBackNewCount,
     sendingBackUpdatedCount,
+    sendingBackRemovedCount,
   };
 }
 
@@ -879,4 +1306,45 @@ export function mergeLibraries(
   }
 
   return Array.from(map.values());
+}
+
+/**
+ * Deletion-aware bidirectional library merge.
+ * If an item has a deletion tombstone strictly newer than its resolved updatedAt, the deletion wins and removes it.
+ * Otherwise, any surviving item clears older deletion tombstones for its key.
+ */
+export function mergeLibrariesWithDeletions(
+  localItems: TrackedItem[],
+  localDeletedItems: DeletedItemsMap,
+  incomingItems: TrackedItem[],
+  incomingDeletedItems: DeletedItemsMap
+): { items: TrackedItem[]; deletedItems: DeletedItemsMap; removedCount: number } {
+  const mergedItems = mergeLibraries(localItems, incomingItems);
+  const mergedDeleted = mergeDeletedItems(localDeletedItems, incomingDeletedItems);
+
+  let removedCount = 0;
+  const survivingItems: TrackedItem[] = [];
+  const resolvedDeleted: DeletedItemsMap = { ...mergedDeleted };
+
+  for (const item of mergedItems) {
+    const key = `${item.mediaType}_${item.id}`;
+    const deletedIso = resolvedDeleted[key];
+    if (deletedIso) {
+      const deletedTs = Date.parse(deletedIso) || 0;
+      const itemTs = Date.parse(item.updatedAt || '') || 0;
+      if (deletedTs > itemTs) {
+        removedCount++;
+        continue;
+      }
+      // Surviving edit/re-addition is newer or equal: retire stale tombstone
+      delete resolvedDeleted[key];
+    }
+    survivingItems.push(item);
+  }
+
+  return {
+    items: survivingItems,
+    deletedItems: pruneDeletedItemsBySize(resolvedDeleted),
+    removedCount,
+  };
 }
