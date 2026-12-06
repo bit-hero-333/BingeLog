@@ -3008,7 +3008,7 @@ export default function SettingsScreen() {
               DEVICE SYNC & TRANSFER
             </Text>
             <Text style={[styles.backupDesc, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Sync your watchlist directly with your tablet or phone using Instant Relay (6-digit PIN) or Air-Gapped Offline QR.
+              Sync your watchlist directly with another device using a 6-digit code or QR code.
             </Text>
 
             <Pressable
@@ -3383,7 +3383,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 71 • Expo SDK 57
+              Version {currentAppVersion} • Build 72 • Expo SDK 57
             </Text>
           </View>
         )}

@@ -45,9 +45,9 @@ export interface SyncManifestPayload {
   settings?: SyncSettingsPayload;
 }
 
-export interface SyncDeltaRequestPayload {
+export interface SyncChangesRequestPayload {
   app: 'BingeLog';
-  kind: 'delta_request';
+  kind: 'sync_request';
   version: string;
   timestamp: string;
   mode: 'merge' | 'replace';
@@ -56,9 +56,9 @@ export interface SyncDeltaRequestPayload {
   deletedItems: DeletedItemsMap;
 }
 
-export interface SyncDeltaResponsePayload {
+export interface SyncChangesResponsePayload {
   app: 'BingeLog';
-  kind: 'delta_response';
+  kind: 'sync_response';
   version: string;
   timestamp: string;
   itemsForB: TrackedItem[];
@@ -215,11 +215,11 @@ function getReplyTopicName(code: string): string {
 }
 
 /**
- * Format delta topic name for ephemeral ntfy third-hop channel (Device A -> Device B delta response)
+ * Format third-step sync topic name for ephemeral ntfy channel (Device A -> Device B changed items)
  */
-function getDeltaTopicName(code: string): string {
+function getChangesTopicName(code: string): string {
   const clean = normalizeSyncCode(code);
-  return `bingelog_sync_${clean}_delta`;
+  return `bingelog_sync_${clean}_sync2`;
 }
 
 function fnv1a32(input: string, seed: number): string {
@@ -299,7 +299,7 @@ export function buildSyncManifestPayload(
   return {
     app: 'BingeLog',
     kind: 'manifest',
-    version: '0.36.0',
+    version: '0.36.1',
     timestamp: new Date().toISOString(),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
@@ -320,7 +320,7 @@ export function buildSyncPayload(
 ): SyncPayload {
   return {
     app: 'BingeLog',
-    version: '0.36.0',
+    version: '0.36.1',
     timestamp: new Date().toISOString(),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
@@ -416,31 +416,31 @@ export async function sendRelayManifest(
 }
 
 /**
- * Send Option B delta request & B's changes over reply topic (Device B -> Device A)
+ * Send two-way sync request & Device B's changed items over reply topic (Device B -> Device A)
  */
-export async function sendRelayDeltaRequest(
+export async function sendRelayChangesRequest(
   code: string,
-  request: SyncDeltaRequestPayload
+  request: SyncChangesRequestPayload
 ): Promise<{ success: boolean; error?: string }> {
   return sendRelayObjectToTopic(
     getReplyTopicName(code),
     request,
-    'BingeLog Delta Request',
+    'BingeLog Sync Request',
     `${request.needKeys.length} needed, ${request.itemsForA.length} sent`
   );
 }
 
 /**
- * Send Option B resolved items back to Device B over delta topic (Device A -> Device B)
+ * Send resolved changed items back to Device B over sync2 topic (Device A -> Device B)
  */
-export async function sendRelayDeltaResponse(
+export async function sendRelayChangesResponse(
   code: string,
-  response: SyncDeltaResponsePayload
+  response: SyncChangesResponsePayload
 ): Promise<{ success: boolean; error?: string }> {
   return sendRelayObjectToTopic(
-    getDeltaTopicName(code),
+    getChangesTopicName(code),
     response,
-    'BingeLog Delta Response',
+    'BingeLog Sync Response',
     `${response.itemsForB.length} items`
   );
 }
@@ -623,22 +623,22 @@ function isManifestPayload(data: any): data is SyncManifestPayload {
   return Boolean(data && typeof data === 'object' && data.kind === 'manifest' && Array.isArray(data.manifest));
 }
 
-function isDeltaRequestPayload(data: any): data is SyncDeltaRequestPayload {
+function isSyncRequestPayload(data: any): data is SyncChangesRequestPayload {
   return Boolean(
     data &&
       typeof data === 'object' &&
-      data.kind === 'delta_request' &&
+      data.kind === 'sync_request' &&
       Array.isArray(data.needKeys) &&
       Array.isArray(data.itemsForA)
   );
 }
 
-function isDeltaResponsePayload(data: any): data is SyncDeltaResponsePayload {
-  return Boolean(data && typeof data === 'object' && data.kind === 'delta_response' && Array.isArray(data.itemsForB));
+function isSyncResponsePayload(data: any): data is SyncChangesResponsePayload {
+  return Boolean(data && typeof data === 'object' && data.kind === 'sync_response' && Array.isArray(data.itemsForB));
 }
 
 /**
- * Fetch initial relay message from Channel 1 (supports Option B manifest and legacy full snapshot)
+ * Fetch initial relay message from Channel 1 (supports manifest and legacy full snapshot)
  */
 export async function fetchRelayInitial(
   code: string,
@@ -664,13 +664,13 @@ export async function fetchRelayInitial(
   if (result.status === 'empty') {
     return {
       success: false,
-      error: 'No data found for this sync code. Make sure the sender is waiting.',
+      error: 'No data found for this sync code. Make sure the other device has its code open.',
     };
   }
   if (result.status === 'incomplete') {
     return {
       success: false,
-      error: `Incomplete sync batch (${result.collected}/${result.total} parts received). Ask sender to Retry.`,
+      error: `Incomplete sync batch (${result.collected}/${result.total} parts received). Tap Retry on the other device.`,
     };
   }
   return { success: false, error: result.error };
@@ -694,22 +694,22 @@ export async function fetchRelayPayload(
 }
 
 /**
- * Non-blocking poll on Channel 2 (_reply): receives Option B delta_request or legacy full snapshot
+ * Non-blocking poll on Channel 2 (_reply): receives two-way sync request or legacy full snapshot
  */
 export async function pollRelayReply(
   code: string,
   timeoutMs = 8000
 ): Promise<{
   found: boolean;
-  kind?: 'delta_request' | 'full';
-  request?: SyncDeltaRequestPayload;
+  kind?: 'sync_request' | 'full';
+  request?: SyncChangesRequestPayload;
   payload?: SyncPayload;
   error?: string;
 }> {
   const result = await fetchRelayObjectFromTopic(getReplyTopicName(code), timeoutMs);
   if (result.status === 'ready') {
-    if (isDeltaRequestPayload(result.data)) {
-      return { found: true, kind: 'delta_request', request: result.data };
+    if (isSyncRequestPayload(result.data)) {
+      return { found: true, kind: 'sync_request', request: result.data };
     }
     const validated = validateAndReturnPayload(result.data);
     if (validated.success && validated.payload) {
@@ -724,22 +724,22 @@ export async function pollRelayReply(
 }
 
 /**
- * Non-blocking poll on Channel 3 (_delta): Device B receives requested changed items from Device A
+ * Non-blocking poll on Channel 3 (_sync2): Device B receives requested changed items from Device A
  */
-export async function pollRelayDeltaResponse(
+export async function pollRelayChangesResponse(
   code: string,
   timeoutMs = 10000
 ): Promise<{
   found: boolean;
-  response?: SyncDeltaResponsePayload;
+  response?: SyncChangesResponsePayload;
   error?: string;
 }> {
-  const result = await fetchRelayObjectFromTopic(getDeltaTopicName(code), timeoutMs);
+  const result = await fetchRelayObjectFromTopic(getChangesTopicName(code), timeoutMs);
   if (result.status === 'ready') {
-    if (isDeltaResponsePayload(result.data)) {
+    if (isSyncResponsePayload(result.data)) {
       return { found: true, response: result.data };
     }
-    return { found: false, error: 'Invalid delta response structure.' };
+    return { found: false, error: 'Invalid sync response structure.' };
   }
   if (result.status === 'empty' || result.status === 'incomplete') {
     return { found: false };
@@ -854,7 +854,7 @@ export function decompressQrPayload(compressedStr: string): SyncPayload | null {
 
       return {
         app: 'BingeLog',
-        version: '0.36.0',
+        version: '0.36.1',
         timestamp: raw.t || new Date().toISOString(),
         deviceLabel: raw.d,
         itemCount: trackedItems.length,

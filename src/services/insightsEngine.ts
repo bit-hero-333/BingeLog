@@ -478,13 +478,13 @@ export const InsightsEngine = {
 
       // 11. Hot Takes
       case 'hot_takes': {
-        let maxDelta = 0;
+        let maxDiff = 0;
         let topHotTake: TrackedItem | null = null;
         for (const item of items) {
           if (item.userScore > 0 && item.voteAverage && item.voteAverage > 0) {
-            const delta = Math.abs(item.userScore - item.voteAverage);
-            if (delta > maxDelta) {
-              maxDelta = delta;
+            const diff = Math.abs(item.userScore - item.voteAverage);
+            if (diff > maxDiff) {
+              maxDiff = diff;
               topHotTake = item;
             }
           }
@@ -494,9 +494,9 @@ export const InsightsEngine = {
           primaryValue: topHotTake ? topHotTake.title : 'No hot takes yet',
           primaryLabel: 'Biggest Divergence from TMDB',
           secondaryValue: topHotTake
-            ? `You: ${topHotTake.userScore}/10 • TMDB: ${topHotTake.voteAverage?.toFixed(1)}/10 (Delta: ${maxDelta.toFixed(1)})`
+            ? `You: ${topHotTake.userScore}/10 • TMDB: ${topHotTake.voteAverage?.toFixed(1)}/10 (Diff: ${maxDiff.toFixed(1)})`
             : 'Rate more titles to calculate',
-          badgeText: maxDelta > 2 ? 'Spicy Hot Take' : undefined,
+          badgeText: maxDiff > 2 ? 'Spicy Hot Take' : undefined,
           badgeType: 'warning',
         };
       }
@@ -513,14 +513,14 @@ export const InsightsEngine = {
             count++;
           }
         }
-        const delta = count > 0 ? (userSum / count) - (tmdbSum / count) : 0;
-        const persona = delta > 0.4 ? 'Generous Rater' : delta < -0.4 ? 'Tough Critic' : 'Balanced Connoisseur';
+        const diff = count > 0 ? (userSum / count) - (tmdbSum / count) : 0;
+        const persona = diff > 0.4 ? 'Generous Rater' : diff < -0.4 ? 'Tough Critic' : 'Balanced Connoisseur';
         return {
           widgetId,
           primaryValue: persona,
           primaryLabel: 'Rating Personality',
-          secondaryValue: delta > 0 ? `+${delta.toFixed(2)} pts above TMDB consensus` : `${delta.toFixed(2)} pts below TMDB consensus`,
-          badgeType: delta > 0.4 ? 'success' : 'info',
+          secondaryValue: diff > 0 ? `+${diff.toFixed(2)} pts above TMDB consensus` : `${diff.toFixed(2)} pts below TMDB consensus`,
+          badgeType: diff > 0.4 ? 'success' : 'info',
         };
       }
 
@@ -1753,10 +1753,10 @@ export const InsightsEngine = {
         const rated = items
           .filter((i) => i.userScore > 0 && i.voteAverage && i.voteAverage > 0)
           .map((i) => {
-            const delta = i.userScore - (i.voteAverage || 0);
-            return { item: i, delta, absDelta: Math.abs(delta) };
+            const diff = i.userScore - (i.voteAverage || 0);
+            return { item: i, diff, absDiff: Math.abs(diff) };
           })
-          .sort((a, b) => b.absDelta - a.absDelta);
+          .sort((a, b) => b.absDiff - a.absDiff);
 
         const list: DrillDownContributingItem[] = rated.slice(0, 30).map((r) => ({
           id: r.item.id,
@@ -1767,7 +1767,7 @@ export const InsightsEngine = {
           status: r.item.status,
           userScore: r.item.userScore,
           voteAverage: r.item.voteAverage,
-          highlightMetric: r.delta > 0 ? `+${r.delta.toFixed(1)}` : r.delta.toFixed(1),
+          highlightMetric: r.diff > 0 ? `+${r.diff.toFixed(1)}` : r.diff.toFixed(1),
           extraInfo: `You: ${r.item.userScore} • TMDB: ${r.item.voteAverage?.toFixed(1)}`,
         }));
 
@@ -1780,10 +1780,10 @@ export const InsightsEngine = {
           summaryHighlights: [
             { label: 'Biggest Divergence', value: list[0] ? list[0].title : 'None' },
             { label: 'Total Compared', value: String(rated.length) },
-            { label: 'Max Delta', value: rated[0] ? `${rated[0].absDelta.toFixed(1)} pts` : '0.0 pts' },
+            { label: 'Max Diff', value: rated[0] ? `${rated[0].absDiff.toFixed(1)} pts` : '0.0 pts' },
           ],
           items: list,
-          notes: 'Positive delta means you loved it more than consensus. Negative delta means you were more critical than consensus.',
+          notes: 'A positive difference means you rated it higher than consensus. A negative difference means you were more critical than consensus.',
         };
       }
 
@@ -1792,12 +1792,12 @@ export const InsightsEngine = {
         const rated = items
           .filter((i) => i.userScore > 0 && i.voteAverage && i.voteAverage > 0)
           .map((i) => {
-            const delta = i.userScore - (i.voteAverage || 0);
-            return { item: i, delta };
+            const diff = i.userScore - (i.voteAverage || 0);
+            return { item: i, diff };
           })
-          .sort((a, b) => b.delta - a.delta);
+          .sort((a, b) => b.diff - a.diff);
 
-        const list: DrillDownContributingItem[] = rated.slice(0, 30).map(({ item: i, delta }) => ({
+        const list: DrillDownContributingItem[] = rated.slice(0, 30).map(({ item: i, diff }) => ({
           id: i.id,
           title: i.title,
           mediaType: i.mediaType,
@@ -1806,13 +1806,13 @@ export const InsightsEngine = {
           status: i.status,
           userScore: i.userScore,
           voteAverage: i.voteAverage,
-          highlightMetric: delta >= 0 ? `+${delta.toFixed(1)}` : delta.toFixed(1),
+          highlightMetric: diff >= 0 ? `+${diff.toFixed(1)}` : diff.toFixed(1),
           extraInfo: `You: ${i.userScore} • TMDB: ${i.voteAverage?.toFixed(1)}`,
         }));
 
-        const totalDelta = rated.reduce((a, b) => a + b.delta, 0);
-        const avgDelta = rated.length > 0 ? totalDelta / rated.length : 0;
-        const persona = avgDelta > 0.4 ? 'Generous Rater' : avgDelta < -0.4 ? 'Tough Critic' : 'Balanced Connoisseur';
+        const totalDiff = rated.reduce((a, b) => a + b.diff, 0);
+        const avgDiff = rated.length > 0 ? totalDiff / rated.length : 0;
+        const persona = avgDiff > 0.4 ? 'Generous Rater' : avgDiff < -0.4 ? 'Tough Critic' : 'Balanced Connoisseur';
 
         return {
           widgetId,
@@ -1822,7 +1822,7 @@ export const InsightsEngine = {
           color: def.color,
           summaryHighlights: [
             { label: 'Critic Persona', value: persona },
-            { label: 'Net Bias', value: `${avgDelta >= 0 ? '+' : ''}${avgDelta.toFixed(2)} pts` },
+            { label: 'Net Bias', value: `${avgDiff >= 0 ? '+' : ''}${avgDiff.toFixed(2)} pts` },
             { label: 'Titles Analyzed', value: String(rated.length) },
           ],
           items: list,

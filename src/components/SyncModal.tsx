@@ -25,9 +25,9 @@ import {
   buildSyncManifestPayload,
   sendRelayManifest,
   fetchRelayInitial,
-  sendRelayDeltaRequest,
-  sendRelayDeltaResponse,
-  pollRelayDeltaResponse,
+  sendRelayChangesRequest,
+  sendRelayChangesResponse,
+  pollRelayChangesResponse,
   sendRelayReply,
   pollRelayReply,
   compressPayloadForQr,
@@ -40,7 +40,7 @@ import {
   mergeDeletedItems,
   SyncPayload,
   SyncManifestPayload,
-  SyncDeltaResponsePayload,
+  SyncChangesResponsePayload,
   SyncSettingsPayload,
   SyncDiffSummary,
   ChunkPayload,
@@ -107,7 +107,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   const [relayPublishError, setRelayPublishError] = useState<string | null>(null);
   const [relayRetryNonce, setRelayRetryNonce] = useState<number>(0);
   const [handshakeStatus, setHandshakeStatus] = useState<
-    'idle' | 'listening' | 'receiving' | 'sending_delta' | 'completed'
+    'idle' | 'listening' | 'receiving' | 'sending_changes' | 'completed'
   >('idle');
   const [handshakeSummary, setHandshakeSummary] = useState<{
     totalCount: number;
@@ -261,7 +261,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     };
   }, [visible, activeTab, sendMode, syncCode, relayRetryNonce, currentSettingsPayload]);
 
-  // Two-way handshake listener: polls Channel 2 (_reply) and handles Option B delta or legacy reply.
+  // Two-way handshake listener: polls Channel 2 (_reply) and handles two-way sync or legacy reply.
   // Deliberately excludes handshakeStatus from deps so UI state transitions never cancel in-flight saves.
   useEffect(() => {
     if (!visible || activeTab !== 'send' || sendMode !== 'relay' || !relayPublished) {
@@ -292,7 +292,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
           const currentLocal = trackedItemsRef.current;
           const currentDeleted = deletedItemsRef.current;
 
-          if (res.kind === 'delta_request' && res.request) {
+          if (res.kind === 'sync_request' && res.request) {
             const req = res.request;
 
             if (req.mode === 'replace') {
@@ -307,11 +307,11 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
               }
 
               if (itemsForB.length > 0 || req.needKeys.length > 0) {
-                setHandshakeStatus('sending_delta');
-                await sendRelayDeltaResponse(syncCode, {
+                setHandshakeStatus('sending_changes');
+                await sendRelayChangesResponse(syncCode, {
                   app: 'BingeLog',
-                  kind: 'delta_response',
-                  version: '0.36.0',
+                  kind: 'sync_response',
+                  version: '0.36.1',
                   timestamp: new Date().toISOString(),
                   itemsForB,
                   deletedItems: currentDeleted,
@@ -332,7 +332,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
               return;
             }
 
-            // Option B Two-Way Merge
+            // Two-Way Merge
             const diffBefore = compareLibraries(
               currentLocal,
               req.itemsForA,
@@ -357,11 +357,11 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                 const resolved = mergedMap.get(key);
                 if (resolved) itemsForB.push(resolved);
               }
-              setHandshakeStatus('sending_delta');
-              await sendRelayDeltaResponse(syncCode, {
+              setHandshakeStatus('sending_changes');
+              await sendRelayChangesResponse(syncCode, {
                 app: 'BingeLog',
-                kind: 'delta_response',
-                version: '0.36.0',
+                kind: 'sync_response',
+                version: '0.36.1',
                 timestamp: new Date().toISOString(),
                 itemsForB,
                 deletedItems: mergedResult.deletedItems,
@@ -606,7 +606,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     }
   };
 
-  // Inspect Option B incoming manifest and show diff
+  // Inspect incoming manifest and show diff
   const handleManifestReceived = (
     manifest: SyncManifestPayload,
     relayCode: string
@@ -638,10 +638,10 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     setDiffSummary(diff);
   };
 
-  const waitForDeltaResponse = async (code: string): Promise<SyncDeltaResponsePayload> => {
+  const waitForChangesResponse = async (code: string): Promise<SyncChangesResponsePayload> => {
     const maxAttempts = 24;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const res = await pollRelayDeltaResponse(code);
+      const res = await pollRelayChangesResponse(code);
       if (res.found && res.response) {
         return res.response;
       }
@@ -678,7 +678,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     }
   };
 
-  // Apply merge (Option B delta handshake or Offline QR / legacy merge)
+  // Apply merge (Two-Way Sync over Instant Relay, or Offline QR / legacy merge)
   const handleConfirmMerge = async () => {
     if (!pendingManifest && !pendingPayload) return;
     setIsApplyingSync(true);
@@ -686,7 +686,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     triggerHaptic('impact');
 
     try {
-      // 1. Option B Three-Step Delta Merge over Instant Relay
+      // 1. Two-Way Sync over Instant Relay
       if (pendingManifest && pendingRelayCode && diffSummary) {
         const needKeys = diffSummary.needKeysForMerge || [];
         const itemsForA = diffSummary.itemsForA || [];
@@ -694,13 +694,13 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
         setSyncStepMessage(
           itemsForA.length > 0
             ? `Sending ${itemsForA.length} changed ${itemsForA.length === 1 ? 'item' : 'items'}...`
-            : 'Sending sync handshake...'
+            : 'Connecting with other device...'
         );
 
-        const reqRes = await sendRelayDeltaRequest(pendingRelayCode, {
+        const reqRes = await sendRelayChangesRequest(pendingRelayCode, {
           app: 'BingeLog',
-          kind: 'delta_request',
-          version: '0.36.0',
+          kind: 'sync_request',
+          version: '0.36.1',
           timestamp: new Date().toISOString(),
           mode: 'merge',
           needKeys,
@@ -709,7 +709,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
         });
 
         if (!reqRes.success) {
-          throw new Error(reqRes.error || 'Failed to send sync delta request.');
+          throw new Error(reqRes.error || 'Failed to send sync changes.');
         }
 
         let itemsForB: TrackedItem[] = [];
@@ -719,11 +719,11 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
           setSyncStepMessage(
             `Receiving ${needKeys.length} changed ${needKeys.length === 1 ? 'item' : 'items'}...`
           );
-          const deltaRes = await waitForDeltaResponse(pendingRelayCode);
-          itemsForB = deltaRes.itemsForB || [];
+          const changesRes = await waitForChangesResponse(pendingRelayCode);
+          itemsForB = changesRes.itemsForB || [];
           responseDeleted = mergeDeletedItems(
             pendingManifest.deletedItems,
-            deltaRes.deletedItems
+            changesRes.deletedItems
           );
         }
 
@@ -742,7 +742,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
           mergedResult.removedCount > 0 ? ` (${mergedResult.removedCount} removed)` : '';
         Alert.alert(
           'Two-Way Sync Complete!',
-          `Delta sync finished: transferred only changed items across both devices. Both libraries now match with ${mergedResult.items.length} tracked items${removedPart}.`,
+          `Two-way sync finished. Both devices now match with ${mergedResult.items.length} tracked items${removedPart}.`,
           [
             {
               text: 'Great',
@@ -842,7 +842,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     }
   };
 
-  // Replace entire library (supports Option B delta replace + Offline QR / legacy replace)
+  // Replace entire library (Instant Relay two-way replace or Offline QR / legacy replace)
   const handleConfirmReplace = async () => {
     if (!pendingManifest && !pendingPayload) return;
     const incomingCount = pendingManifest
@@ -873,10 +873,10 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                     : 'Confirming replace...'
                 );
 
-                const reqRes = await sendRelayDeltaRequest(pendingRelayCode, {
+                const reqRes = await sendRelayChangesRequest(pendingRelayCode, {
                   app: 'BingeLog',
-                  kind: 'delta_request',
-                  version: '0.36.0',
+                  kind: 'sync_request',
+                  version: '0.36.1',
                   timestamp: new Date().toISOString(),
                   mode: 'replace',
                   needKeys,
@@ -895,14 +895,14 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                   setSyncStepMessage(
                     `Receiving ${needKeys.length} ${needKeys.length === 1 ? 'item' : 'items'}...`
                   );
-                  const deltaRes = await waitForDeltaResponse(pendingRelayCode);
-                  fetchedItems = deltaRes.itemsForB || [];
-                  if (deltaRes.deletedItems) {
-                    finalDeleted = deltaRes.deletedItems;
+                  const changesRes = await waitForChangesResponse(pendingRelayCode);
+                  fetchedItems = changesRes.itemsForB || [];
+                  if (changesRes.deletedItems) {
+                    finalDeleted = changesRes.deletedItems;
                   }
                 }
 
-                // Keep identical local items that match the sender's manifest + insert delta items
+                // Keep identical local items that match the other device's manifest + insert changed items
                 const retainedLocal = trackedItems.filter((item) => {
                   const key = `${item.mediaType}_${item.id}`;
                   return manifestKeySet.has(key) && !needSet.has(key);
@@ -1028,7 +1028,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
               <View>
                 <Text style={[styles.sheetTitle, { color: colors.text }]}>Device-to-Device Sync</Text>
                 <Text style={[styles.sheetSub, { color: colors.textSecondary }]}>
-                  Sync watchlist between Phone & Tablet
+                  Sync your watchlist between devices
                 </Text>
               </View>
             </View>
@@ -1049,10 +1049,10 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                   <Ionicons name="checkmark-done-circle" size={28} color={colors.primary} />
                   <View style={{ flex: 1, marginLeft: 10 }}>
                     <Text style={[styles.reviewTitle, { color: colors.text }]}>
-                      {pendingManifest ? 'Changes Computed!' : 'Library Received!'}
+                      {pendingManifest ? 'Ready to Sync' : 'Library Received!'}
                     </Text>
                     <Text style={[styles.reviewSub, { color: colors.textSecondary }]}>
-                      From {(pendingManifest || pendingPayload)?.deviceLabel || 'Nearby Device'} •{' '}
+                      From {(pendingManifest || pendingPayload)?.deviceLabel || 'Other Device'} •{' '}
                       {(pendingManifest || pendingPayload)?.itemCount || 0} items
                     </Text>
                   </View>
@@ -1101,12 +1101,12 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                         (diffSummary.sendingBackUpdatedCount || 0) +
                         (diffSummary.sendingBackRemovedCount || 0) >
                       0
-                        ? `Two-Way Delta Sync: will also send +${diffSummary.sendingBackNewCount || 0} new, ${diffSummary.sendingBackUpdatedCount || 0} updated${
+                        ? `Two-Way Sync: will also send +${diffSummary.sendingBackNewCount || 0} new, ${diffSummary.sendingBackUpdatedCount || 0} updated${
                             (diffSummary.sendingBackRemovedCount || 0) > 0
                               ? `, and -${diffSummary.sendingBackRemovedCount} removed`
                               : ''
-                          } back to sender.`
-                        : 'Two-Way Delta Sync: only changed items will be transferred between devices.'}
+                          } to the other device.`
+                        : 'Two-Way Sync: both devices will be updated automatically.'}
                     </Text>
                   </View>
                 )}
@@ -1165,7 +1165,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                           color="#ffffff"
                         />
                         <Text style={styles.primaryActionBtnText}>
-                          {pendingSource === 'relay' ? 'Two-Way Sync & Merge' : 'Merge with My Library'}
+                          {pendingSource === 'relay' ? 'Sync & Merge Both Devices' : 'Merge with My Library'}
                         </Text>
                       </>
                     )}
@@ -1256,7 +1256,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
               contentContainerStyle={styles.scrollContent}
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled">
-              {/* Primary Send / Receive Toggle */}
+              {/* Primary Show Code / Enter or Scan Toggle */}
               <View style={[styles.modeSegmentContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
                 <Pressable
                   style={[
@@ -1268,12 +1268,12 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                     setActiveTab('send');
                   }}>
                   <Ionicons
-                    name="arrow-up-circle-outline"
+                    name="qr-code-outline"
                     size={16}
                     color={activeTab === 'send' ? '#ffffff' : colors.textSecondary}
                   />
                   <Text style={[styles.modeSegmentText, { color: activeTab === 'send' ? '#ffffff' : colors.text }]}>
-                    Send Library
+                    Show Code
                   </Text>
                 </Pressable>
 
@@ -1287,13 +1287,13 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                     setActiveTab('receive');
                   }}>
                   <Ionicons
-                    name="arrow-down-circle-outline"
+                    name="scan-outline"
                     size={16}
                     color={activeTab === 'receive' ? '#ffffff' : colors.textSecondary}
                   />
                   <Text
                     style={[styles.modeSegmentText, { color: activeTab === 'receive' ? '#ffffff' : colors.text }]}>
-                    Receive Library
+                    Enter / Scan
                   </Text>
                 </Pressable>
               </View>
@@ -1427,25 +1427,25 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                                   Connecting to pairing channel...
                                 </Text>
                               </>
-                            ) : handshakeStatus === 'sending_delta' ? (
+                            ) : handshakeStatus === 'sending_changes' ? (
                               <>
                                 <ActivityIndicator size="small" color={colors.primary} />
                                 <Text style={[styles.relayStatusText, { color: colors.primary }]}>
-                                  Sending requested changed items to other device...
+                                  Sending changed items to other device...
                                 </Text>
                               </>
                             ) : handshakeStatus === 'receiving' ? (
                               <>
                                 <ActivityIndicator size="small" color={colors.primary} />
                                 <Text style={[styles.relayStatusText, { color: colors.primary }]}>
-                                  Receiving changes from other device...
+                                  Syncing changes from other device...
                                 </Text>
                               </>
                             ) : relayPublished ? (
                               <>
                                 <View style={[styles.pulseDot, { backgroundColor: colors.success }]} />
                                 <Text style={[styles.relayStatusText, { color: colors.success }]}>
-                                  Ready! Scan or enter code on your other device for fast two-way delta sync.
+                                  Ready! Scan or enter this code on your other device for two-way sync.
                                 </Text>
                               </>
                             ) : (
@@ -1507,7 +1507,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                         </View>
                       ) : (
                         <Text style={[styles.offlineHint, { color: colors.textSecondary }]}>
-                          Single high-density frame • Point receiver camera here
+                          Single high-density frame • Point the other device&apos;s camera here
                         </Text>
                       )}
                     </View>
