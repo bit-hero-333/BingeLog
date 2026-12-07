@@ -24,6 +24,8 @@ export interface SavedThemeConfig {
   mode: ThemeMode;
   preset: ThemePresetId;
   customAccent?: string;
+  accentOverride?: string | null;
+  amoledAccent?: string | null;
   customCardColor?: string;
 }
 

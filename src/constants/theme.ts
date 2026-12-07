@@ -10,8 +10,7 @@ export type ThemePresetId =
   | 'emerald'
   | 'crimson'
   | 'ochre'
-  | 'tmdb'
-  | 'custom';
+  | 'tmdb';
 
 export interface ThemeColors {
   background: ColorValue;
@@ -87,17 +86,6 @@ export const THEME_PRESET_METAS: ThemePresetMeta[] = [
     lightBgPreview: '#f0f9ff',
   },
   {
-    id: 'amoled',
-    label: 'Pure AMOLED',
-    description: 'True pitch black (#000000) for OLED screens',
-    lightLabel: 'Pure White',
-    lightDescription: 'Crisp pure white (#ffffff) high-contrast theme',
-    accentPreview: '#60a5fa',
-    lightAccentPreview: '#2563eb',
-    darkBgPreview: '#000000',
-    lightBgPreview: '#ffffff',
-  },
-  {
     id: 'amethyst',
     label: 'Amethyst',
     description: 'Deep dark violet with vibrant purple accents',
@@ -142,13 +130,14 @@ export const THEME_PRESET_METAS: ThemePresetMeta[] = [
     lightBgPreview: '#fefce8',
   },
   {
-    id: 'custom',
-    label: 'Custom Accent',
-    description: 'Pick your own custom accent color',
-    lightLabel: 'Custom Accent',
-    lightDescription: 'Pick your own custom accent color',
-    accentPreview: '#a855f7',
-    darkBgPreview: '#0d1017',
+    id: 'amoled',
+    label: 'Pure AMOLED',
+    description: 'True pitch black (#000000) with your chosen accent',
+    lightLabel: 'Pure White',
+    lightDescription: 'Crisp pure white (#ffffff) with your chosen accent',
+    accentPreview: '#60a5fa',
+    lightAccentPreview: '#2563eb',
+    darkBgPreview: '#000000',
     lightBgPreview: '#ffffff',
   },
 ];
@@ -217,7 +206,7 @@ export function getDynamicThemeColors(mode: ThemeMode): ThemeColors {
   };
 }
 
-export const PRESET_THEMES: Record<Exclude<ThemePresetId, 'custom' | 'dynamic'>, { dark: ThemeColors; light: ThemeColors }> = {
+export const PRESET_THEMES: Record<Exclude<ThemePresetId, 'dynamic'>, { dark: ThemeColors; light: ThemeColors }> = {
   midnight: {
     dark: {
       background: '#0d1017',

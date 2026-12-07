@@ -58,6 +58,7 @@ import {
 import { getTodayFormatted, formatDate, formatTimeWithSeconds } from '@/utils/date';
 import { SyncModal } from '@/components/SyncModal';
 import { EntityModal } from '@/components/EntityModal';
+import { ColorWheelModal, ColorWheelIcon, isLightColor } from '@/components/ColorWheelModal';
 import { router } from 'expo-router';
 import { AchievementsEngine } from '@/services/achievementsEngine';
 import { useAppUpdater } from '@/context/UpdateContext';
@@ -213,7 +214,8 @@ export default function SettingsScreen() {
     isDark,
     preset,
     colors,
-    customAccent,
+    accentOverride,
+    amoledAccent,
     setMode,
     setPreset,
     setCustomAccent,
@@ -431,9 +433,8 @@ export default function SettingsScreen() {
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [showSyncModal, setShowSyncModal] = useState(false);
+  const [showColorWheelModal, setShowColorWheelModal] = useState(false);
 
-  // Manual hex input state
-  const [hexInput, setHexInput] = useState(customAccent || '');
   // Preview mode toggle within live preview card (allows previewing opposite mode)
   const [previewOppositeMode, setPreviewOppositeMode] = useState(false);
 
@@ -917,7 +918,7 @@ export default function SettingsScreen() {
             <View style={styles.accordionTextGroup}>
               <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Appearance</Text>
               <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                {mode === 'dark' ? 'Dark' : 'Light'} • {preset === 'custom' ? 'Custom' : getThemePresetMeta(preset, mode).label} • Size: {(sizingConfig.preset || 'default').replace(/^./, (c) => c.toUpperCase())}
+                {mode === 'dark' ? 'Dark' : 'Light'} • {getThemePresetMeta(preset, mode).label} • Size: {(sizingConfig.preset || 'default').replace(/^./, (c) => c.toUpperCase())}
               </Text>
             </View>
           </View>
@@ -992,7 +993,8 @@ export default function SettingsScreen() {
             const isDynamicSupported = isDynamicThemeSupported();
             const isDynamic = p.id === 'dynamic';
             const meta = getThemePresetMeta(p.id, mode);
-            const dotAccent = mode === 'light' && p.lightAccentPreview ? p.lightAccentPreview : p.accentPreview;
+            const defaultAccent = mode === 'light' && p.lightAccentPreview ? p.lightAccentPreview : p.accentPreview;
+            const dotAccent = p.id === 'amoled' && amoledAccent ? amoledAccent : defaultAccent;
 
             return (
               <Pressable
@@ -1079,8 +1081,7 @@ export default function SettingsScreen() {
           contentContainerStyle={styles.accentPaletteScroll}>
           {QUICK_ACCENTS.map((item) => {
             const isChosen =
-              (preset === 'custom' && customAccent?.toLowerCase() === item.hex.toLowerCase()) ||
-              (typeof colors.primary === 'string' && colors.primary.toLowerCase() === item.hex.toLowerCase());
+              typeof colors.primary === 'string' && colors.primary.toLowerCase() === item.hex.toLowerCase();
 
             return (
               <Pressable
@@ -1091,39 +1092,45 @@ export default function SettingsScreen() {
                   isChosen && styles.paletteCircleChosen,
                 ]}
                 onPress={() => {
-                  setHexInput(item.hex);
+                  triggerHaptic('selection');
                   void setCustomAccent(item.hex);
                 }}>
-                {isChosen && <Ionicons name="checkmark" size={16} color="#ffffff" />}
+                {isChosen && (
+                  <Ionicons
+                    name="checkmark"
+                    size={16}
+                    color={isLightColor(item.hex) ? '#0f172a' : '#ffffff'}
+                  />
+                )}
               </Pressable>
             );
           })}
-          </ScrollView>
 
-        {/* Manual Hex Input */}
-        <View style={styles.hexInputRow}>
-          <Text style={[styles.hexInputLabel, { color: colors.textSecondary }]}>Custom Hex:</Text>
-          <View style={[styles.hexBox, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-            <TextInput
-              style={[styles.hexTextInput, { color: colors.text }]}
-              placeholder="#a855f7"
-              placeholderTextColor={colors.textMuted}
-              value={hexInput}
-              onChangeText={setHexInput}
-              autoCapitalize="none"
-              maxLength={7}
-            />
-          </View>
-          <Pressable
-            style={[styles.hexApplyBtn, { backgroundColor: colors.primary }]}
-            onPress={() => {
-              if (hexInput.trim()) {
-                void setCustomAccent(hexInput.trim());
-              }
-            }}>
-            <Text style={styles.hexApplyBtnText}>Apply</Text>
-          </Pressable>
-        </View>
+          {(() => {
+            const activeCustomAccent = preset === 'amoled' ? amoledAccent : accentOverride;
+            const matchesQuickSwatch = Boolean(
+              activeCustomAccent &&
+                QUICK_ACCENTS.some((q) => q.hex.toLowerCase() === activeCustomAccent.toLowerCase())
+            );
+            const isCustomWheelColor = Boolean(activeCustomAccent && !matchesQuickSwatch);
+            return (
+              <Pressable
+                style={[
+                  styles.paletteCircle,
+                  isCustomWheelColor && {
+                    borderWidth: 2.5,
+                    borderColor: typeof colors.primary === 'string' ? colors.primary : '#ffffff',
+                  },
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  setShowColorWheelModal(true);
+                }}>
+                <ColorWheelIcon size={36} />
+              </Pressable>
+            );
+          })()}
+        </ScrollView>
 
         {/* Theme Live Preview Card */}
         <View
@@ -3353,7 +3360,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 73 • Expo SDK 57
+              Version {currentAppVersion} • Build 74 • Expo SDK 57
             </Text>
           </View>
         )}
@@ -3384,6 +3391,21 @@ export default function SettingsScreen() {
               filterName: filter.name,
             },
           });
+        }}
+      />
+
+      {/* Color Wheel Accent Picker Modal */}
+      <ColorWheelModal
+        visible={showColorWheelModal}
+        initialColor={
+          typeof colors.primary === 'string'
+            ? colors.primary
+            : amoledAccent || accentOverride || '#a855f7'
+        }
+        onClose={() => setShowColorWheelModal(false)}
+        onApply={(hex) => {
+          setShowColorWheelModal(false);
+          void setCustomAccent(hex);
         }}
       />
 
@@ -3830,38 +3852,6 @@ const styles = StyleSheet.create({
   paletteCircleChosen: {
     borderWidth: 3,
     borderColor: '#ffffff',
-  },
-  hexInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 12,
-  },
-  hexInputLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  hexBox: {
-    flex: 1,
-    height: 38,
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    justifyContent: 'center',
-  },
-  hexTextInput: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  hexApplyBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 8,
-  },
-  hexApplyBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '700',
   },
   themeLivePreviewBox: {
     marginTop: 16,
