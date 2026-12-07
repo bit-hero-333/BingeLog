@@ -18,6 +18,8 @@ import { Image } from 'expo-image';
 import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { TMDBService } from '@/services/tmdb';
+import { GoogleBooksService } from '@/services/googleBooks';
+import { MetronService, MetronRateLimitInfo } from '@/services/metron';
 import { StorageService, AutoBackupInfo } from '@/services/storage';
 import {
   getStorageMetrics,
@@ -141,6 +143,12 @@ export default function SettingsScreen() {
     apiKey,
     setApiKey,
     removeApiKey,
+    googleBooksApiKey,
+    setGoogleBooksApiKey,
+    removeGoogleBooksApiKey,
+    metronApiToken,
+    setMetronApiToken,
+    removeMetronApiToken,
     trackedItems,
     deletedItems,
     clearData,
@@ -422,6 +430,32 @@ export default function SettingsScreen() {
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ valid: boolean; message: string } | null>(null);
 
+  const [customBooksKey, setCustomBooksKey] = useState<string | null>(null);
+  const inputBooksKey = customBooksKey !== null ? customBooksKey : (googleBooksApiKey || '');
+  const [showBooksKey, setShowBooksKey] = useState(false);
+  const [isTestingBooks, setIsTestingBooks] = useState(false);
+  const [booksTestResult, setBooksTestResult] = useState<{ valid: boolean; message: string } | null>(null);
+
+  const [customMetronToken, setCustomMetronToken] = useState<string | null>(null);
+  const inputMetronToken = customMetronToken !== null ? customMetronToken : (metronApiToken || '');
+  const [showMetronToken, setShowMetronToken] = useState(false);
+  const [isTestingMetron, setIsTestingMetron] = useState(false);
+  const [metronTestResult, setMetronTestResult] = useState<{ valid: boolean; message: string } | null>(null);
+  const [metronRateLimit, setMetronRateLimit] = useState<MetronRateLimitInfo | null>(null);
+
+  useEffect(() => {
+    if (!expandedSections.api) return;
+    let mounted = true;
+    void MetronService.getSavedRateLimit().then((rl) => {
+      if (mounted && rl) {
+        setMetronRateLimit(rl);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [expandedSections.api]);
+
   // Storage Metrics & Backup State
   const [storageMetrics, setStorageMetrics] = useState<StorageMetrics | null>(null);
   const [autoBackupInfo, setAutoBackupInfo] = useState<AutoBackupInfo | null>(null);
@@ -472,6 +506,93 @@ export default function SettingsScreen() {
             await removeApiKey();
             setCustomKey('');
             setTestResult(null);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSaveBooksKey = async () => {
+    if (!inputBooksKey.trim()) {
+      Alert.alert('Empty Key', 'Please enter a valid Google Books API key.');
+      return;
+    }
+
+    setIsTestingBooks(true);
+    setBooksTestResult(null);
+
+    const result = await GoogleBooksService.testApiKey(inputBooksKey.trim());
+    setIsTestingBooks(false);
+    setBooksTestResult(result);
+
+    if (result.valid) {
+      await setGoogleBooksApiKey(inputBooksKey.trim());
+      triggerHaptic('success');
+      Alert.alert('Success', 'Google Books API key verified and saved.');
+    } else {
+      triggerHaptic('warning');
+      Alert.alert('Verification Failed', result.message);
+    }
+  };
+
+  const handleRemoveBooksKey = () => {
+    Alert.alert(
+      'Remove Google Books Key',
+      'Remove your saved Google Books API key from this device?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            await removeGoogleBooksApiKey();
+            setCustomBooksKey('');
+            setBooksTestResult(null);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSaveMetronToken = async () => {
+    if (!inputMetronToken.trim()) {
+      Alert.alert('Empty Token', 'Please enter your Metron API token.');
+      return;
+    }
+
+    setIsTestingMetron(true);
+    setMetronTestResult(null);
+
+    const result = await MetronService.testApiToken(inputMetronToken.trim());
+    setIsTestingMetron(false);
+    setMetronTestResult({ valid: result.valid, message: result.message });
+    if (result.rateLimit) {
+      setMetronRateLimit(result.rateLimit);
+    }
+
+    if (result.valid) {
+      await setMetronApiToken(inputMetronToken.trim());
+      triggerHaptic('success');
+      Alert.alert('Success', 'Metron API token verified and saved.');
+    } else {
+      triggerHaptic('warning');
+      Alert.alert('Verification Failed', result.message);
+    }
+  };
+
+  const handleRemoveMetronToken = () => {
+    Alert.alert(
+      'Remove Metron Token',
+      'Remove your saved Metron API token from this device?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            await removeMetronApiToken();
+            setCustomMetronToken('');
+            setMetronTestResult(null);
           },
         },
       ]
@@ -530,6 +651,7 @@ export default function SettingsScreen() {
             setIsClearingCache(true);
             try {
               const res = await clearImageCache();
+              setMetronRateLimit(null);
               await loadStorageMetrics();
               if (res.success) {
                 Alert.alert(
@@ -2971,7 +3093,13 @@ export default function SettingsScreen() {
             <View style={styles.accordionTextGroup}>
               <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>API Settings</Text>
               <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                {apiKey ? 'Key Saved' : 'Not Configured'}
+                {[
+                  apiKey ? 'TMDB' : null,
+                  googleBooksApiKey ? 'Google Books' : null,
+                  metronApiToken ? 'Metron' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' • ') || 'None configured'}
               </Text>
             </View>
           </View>
@@ -2985,7 +3113,15 @@ export default function SettingsScreen() {
         {expandedSections.api && (
           <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
             <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Enter your TMDB API key or Read Access Token. Stored only on this device.
+              Add your personal API keys. All credentials stay strictly on this device.
+            </Text>
+
+            {/* 1. TMDB */}
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 4 }]}>
+              TMDB (MOVIES & TV SHOWS)
+            </Text>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+              Enter your TMDB API Key (v3) or Read Access Token (v4).
             </Text>
 
             <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
@@ -3096,6 +3232,246 @@ export default function SettingsScreen() {
                 <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>4</Text>
                 <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
                   Copy your <Text style={[styles.bold, { color: colors.text }]}>API Key (v3)</Text> or <Text style={[styles.bold, { color: colors.text }]}>API Read Access Token</Text> and paste it above.
+                </Text>
+              </View>
+            </View>
+
+            {/* 2. GOOGLE BOOKS */}
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 18 }]} />
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              GOOGLE BOOKS (BOOKS)
+            </Text>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+              Free API key from Google Cloud Console for searching books, authors, ISBNs, and page counts.
+            </Text>
+
+            <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              <TextInput
+                style={[styles.input, { color: colors.text, fontSize: 13 * textScale }]}
+                placeholder="Paste your Google Books API key..."
+                placeholderTextColor={colors.textMuted}
+                value={inputBooksKey}
+                onChangeText={(text) => {
+                  setCustomBooksKey(text);
+                  setBooksTestResult(null);
+                }}
+                secureTextEntry={!showBooksKey}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <Pressable
+                style={styles.eyeBtn}
+                onPress={() => setShowBooksKey(!showBooksKey)}>
+                <Ionicons
+                  name={showBooksKey ? 'eye-off-outline' : 'eye-outline'}
+                  size={Math.round(18 * buttonScale)}
+                  color={colors.textSecondary}
+                />
+              </Pressable>
+            </View>
+
+            {booksTestResult && (
+              <View
+                style={[
+                  styles.testResultBox,
+                  booksTestResult.valid ? styles.testResultSuccess : styles.testResultError,
+                ]}>
+                <Ionicons
+                  name={booksTestResult.valid ? 'checkmark-circle' : 'alert-circle'}
+                  size={Math.round(16 * textScale)}
+                  color={booksTestResult.valid ? '#22c55e' : '#ef4444'}
+                />
+                <Text
+                  style={[
+                    styles.testResultText,
+                    { fontSize: 12 * textScale },
+                    booksTestResult.valid ? styles.testResultSuccessText : styles.testResultErrorText,
+                  ]}>
+                  {booksTestResult.message}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.buttonRow}>
+              <Pressable
+                style={[styles.saveBtn, dynTypography.presetBtn, { backgroundColor: colors.primary }, isTestingBooks && styles.btnDisabled]}
+                onPress={handleSaveBooksKey}
+                disabled={isTestingBooks}>
+                {isTestingBooks ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <>
+                    <Ionicons name="checkmark-sharp" size={Math.round(16 * buttonScale)} color="#ffffff" />
+                    <Text style={[styles.saveBtnText, dynTypography.presetBtnText]}>Verify & Save Key</Text>
+                  </>
+                )}
+              </Pressable>
+
+              {googleBooksApiKey && (
+                <Pressable
+                  style={[styles.removeBtn, dynTypography.presetBtn]}
+                  onPress={handleRemoveBooksKey}>
+                  <Ionicons name="trash-outline" size={Math.round(16 * buttonScale)} color="#ef4444" />
+                  <Text style={[styles.removeBtnText, dynTypography.presetBtnText]}>Remove</Text>
+                </Pressable>
+              )}
+            </View>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>HOW TO GET A GOOGLE BOOKS KEY</Text>
+            <View style={styles.stepList}>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>1</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Open{' '}
+                  <Text
+                    style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
+                    onPress={() => void Linking.openURL('https://console.cloud.google.com/apis/library/books.googleapis.com')}>
+                    Google Cloud Console
+                  </Text>{' '}
+                  and create or pick a project (no billing card needed).
+                </Text>
+              </View>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>2</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Enable <Text style={[styles.bold, { color: colors.text }]}>Books API</Text> in the API Library.
+                </Text>
+              </View>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>3</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Go to <Text style={[styles.bold, { color: colors.text }]}>Credentials</Text> → <Text style={[styles.bold, { color: colors.text }]}>Create Credentials</Text> → <Text style={[styles.bold, { color: colors.text }]}>API key</Text>.
+                </Text>
+              </View>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>4</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Paste the key above and tap <Text style={[styles.bold, { color: colors.text }]}>Verify & Save Key</Text>.
+                </Text>
+              </View>
+            </View>
+
+            {/* 3. METRON */}
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 18 }]} />
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              METRON (COMICS)
+            </Text>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+              Bearer API token from metron.cloud for comic series, issues, cover art, and release dates.
+            </Text>
+
+            <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              <TextInput
+                style={[styles.input, { color: colors.text, fontSize: 13 * textScale }]}
+                placeholder="Paste your Metron API token..."
+                placeholderTextColor={colors.textMuted}
+                value={inputMetronToken}
+                onChangeText={(text) => {
+                  setCustomMetronToken(text);
+                  setMetronTestResult(null);
+                }}
+                secureTextEntry={!showMetronToken}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <Pressable
+                style={styles.eyeBtn}
+                onPress={() => setShowMetronToken(!showMetronToken)}>
+                <Ionicons
+                  name={showMetronToken ? 'eye-off-outline' : 'eye-outline'}
+                  size={Math.round(18 * buttonScale)}
+                  color={colors.textSecondary}
+                />
+              </Pressable>
+            </View>
+
+            {metronRateLimit?.sustainedLimit && metronRateLimit.sustainedRemaining !== null && (
+              <View
+                style={[
+                  styles.testResultBox,
+                  { backgroundColor: colors.primaryBg, marginBottom: 10 },
+                ]}>
+                <Ionicons name="speedometer-outline" size={Math.round(16 * textScale)} color={colors.primary} />
+                <Text style={[styles.testResultText, { color: colors.text, fontSize: 12 * textScale }]}>
+                  Daily quota: {metronRateLimit.sustainedRemaining.toLocaleString()} / {metronRateLimit.sustainedLimit.toLocaleString()} remaining
+                  {metronRateLimit.burstLimit ? ` • ${metronRateLimit.burstLimit}/min burst` : ''}
+                </Text>
+              </View>
+            )}
+
+            {metronTestResult && (
+              <View
+                style={[
+                  styles.testResultBox,
+                  metronTestResult.valid ? styles.testResultSuccess : styles.testResultError,
+                ]}>
+                <Ionicons
+                  name={metronTestResult.valid ? 'checkmark-circle' : 'alert-circle'}
+                  size={Math.round(16 * textScale)}
+                  color={metronTestResult.valid ? '#22c55e' : '#ef4444'}
+                />
+                <Text
+                  style={[
+                    styles.testResultText,
+                    { fontSize: 12 * textScale },
+                    metronTestResult.valid ? styles.testResultSuccessText : styles.testResultErrorText,
+                  ]}>
+                  {metronTestResult.message}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.buttonRow}>
+              <Pressable
+                style={[styles.saveBtn, dynTypography.presetBtn, { backgroundColor: colors.primary }, isTestingMetron && styles.btnDisabled]}
+                onPress={handleSaveMetronToken}
+                disabled={isTestingMetron}>
+                {isTestingMetron ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <>
+                    <Ionicons name="checkmark-sharp" size={Math.round(16 * buttonScale)} color="#ffffff" />
+                    <Text style={[styles.saveBtnText, dynTypography.presetBtnText]}>Verify & Save Token</Text>
+                  </>
+                )}
+              </Pressable>
+
+              {metronApiToken && (
+                <Pressable
+                  style={[styles.removeBtn, dynTypography.presetBtn]}
+                  onPress={handleRemoveMetronToken}>
+                  <Ionicons name="trash-outline" size={Math.round(16 * buttonScale)} color="#ef4444" />
+                  <Text style={[styles.removeBtnText, dynTypography.presetBtnText]}>Remove</Text>
+                </Pressable>
+              )}
+            </View>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>HOW TO GET YOUR METRON TOKEN</Text>
+            <View style={styles.stepList}>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>1</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Sign in at{' '}
+                  <Text
+                    style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
+                    onPress={() => void Linking.openURL('https://metron.cloud')}>
+                    metron.cloud
+                  </Text>{' '}
+                  (free account).
+                </Text>
+              </View>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>2</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Open your <Text style={[styles.bold, { color: colors.text }]}>Account / Profile</Text> page and generate or copy your <Text style={[styles.bold, { color: colors.text }]}>API Token</Text>.
+                </Text>
+              </View>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>3</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Paste the token above and tap <Text style={[styles.bold, { color: colors.text }]}>Verify & Save Token</Text> to check connection and live quota.
                 </Text>
               </View>
             </View>
@@ -3360,7 +3736,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 74 • Expo SDK 57
+              Version {currentAppVersion} • Build 75 • Expo SDK 57
             </Text>
           </View>
         )}

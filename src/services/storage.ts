@@ -49,6 +49,8 @@ interface ChunkManifest {
 
 const STORAGE_KEYS = {
   API_KEY: '@pmt_tmdb_api_key',
+  GOOGLE_BOOKS_API_KEY: '@pmt_google_books_api_key',
+  METRON_API_TOKEN: '@pmt_metron_api_token',
   TRACKED_ITEMS: '@pmt_tracked_items',
   TRACKED_ITEMS_MANIFEST: '@pmt_tracked_items_manifest',
   TRACKED_ITEMS_CHUNK_PREFIX: '@pmt_tracked_items_chunk_',
@@ -308,6 +310,64 @@ export const StorageService = {
       return true;
     } catch (e) {
       console.error('Failed to remove TMDB API key', e);
+      return false;
+    }
+  },
+
+  async getGoogleBooksApiKey(): Promise<string | null> {
+    try {
+      return await AsyncStorage.getItem(STORAGE_KEYS.GOOGLE_BOOKS_API_KEY);
+    } catch (e) {
+      console.error('Failed to get Google Books API key from storage', e);
+      return null;
+    }
+  },
+
+  async saveGoogleBooksApiKey(key: string): Promise<boolean> {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.GOOGLE_BOOKS_API_KEY, key.trim());
+      return true;
+    } catch (e) {
+      console.error('Failed to save Google Books API key to storage', e);
+      return false;
+    }
+  },
+
+  async removeGoogleBooksApiKey(): Promise<boolean> {
+    try {
+      await AsyncStorage.removeItem(STORAGE_KEYS.GOOGLE_BOOKS_API_KEY);
+      return true;
+    } catch (e) {
+      console.error('Failed to remove Google Books API key', e);
+      return false;
+    }
+  },
+
+  async getMetronApiToken(): Promise<string | null> {
+    try {
+      return await AsyncStorage.getItem(STORAGE_KEYS.METRON_API_TOKEN);
+    } catch (e) {
+      console.error('Failed to get Metron API token from storage', e);
+      return null;
+    }
+  },
+
+  async saveMetronApiToken(token: string): Promise<boolean> {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.METRON_API_TOKEN, token.trim());
+      return true;
+    } catch (e) {
+      console.error('Failed to save Metron API token to storage', e);
+      return false;
+    }
+  },
+
+  async removeMetronApiToken(): Promise<boolean> {
+    try {
+      await AsyncStorage.removeItem(STORAGE_KEYS.METRON_API_TOKEN);
+      return true;
+    } catch (e) {
+      console.error('Failed to remove Metron API token', e);
       return false;
     }
   },
