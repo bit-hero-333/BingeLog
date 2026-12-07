@@ -13,7 +13,7 @@ import {
   ColorValue,
 } from 'react-native';
 import { AppAlert as Alert } from '@/components/AppDialog';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
@@ -31,6 +31,7 @@ import {
   THEME_PRESET_METAS,
   QUICK_ACCENTS,
   isDynamicThemeSupported,
+  getThemePresetMeta,
 } from '@/constants/theme';
 import {
   DensityPreset,
@@ -57,8 +58,6 @@ import {
 import { getTodayFormatted, formatDate, formatTimeWithSeconds } from '@/utils/date';
 import { SyncModal } from '@/components/SyncModal';
 import { EntityModal } from '@/components/EntityModal';
-import { CustomizeInsightsModal } from '@/components/insights/CustomizeInsightsModal';
-import { INSIGHT_WIDGET_CATALOG } from '@/types/insights';
 import { router } from 'expo-router';
 import { AchievementsEngine } from '@/services/achievementsEngine';
 import { useAppUpdater } from '@/context/UpdateContext';
@@ -195,26 +194,19 @@ export default function SettingsScreen() {
     setStreamingRegionStrategy,
     customStreamingRegion,
     setCustomStreamingRegion,
-    insightsLayout,
-    resetInsightsLayout,
   } = useMedia();
 
   // Collapsible Accordion Sections State
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
     appearance: false,
-    sizing: false,
-    streaming: false,
-    haptics: false,
-    dates: false,
+    vibrations: false,
     regional: false,
+    streaming: false,
     notifications: false,
-    api: false,
-    insights: false,
     storage: false,
+    api: false,
     about: false,
   });
-
-  const [showInsightsCustomizer, setShowInsightsCustomizer] = useState(false);
 
   const {
     mode,
@@ -298,11 +290,6 @@ export default function SettingsScreen() {
       },
     }),
     [textScale, headerScale, buttonScale, providerScale]
-  );
-
-  const activeInsightsCount = useMemo(
-    () => (insightsLayout || []).filter((w) => w.enabled).length,
-    [insightsLayout]
   );
 
   // Streaming Provider Catalog State
@@ -417,15 +404,12 @@ export default function SettingsScreen() {
     const next = !allExpanded;
     setExpandedSections({
       appearance: next,
-      sizing: next,
-      streaming: next,
-      haptics: next,
-      dates: next,
+      vibrations: next,
       regional: next,
+      streaming: next,
       notifications: next,
-      api: next,
-      insights: next,
       storage: next,
+      api: next,
       about: next,
     });
   };
@@ -704,14 +688,21 @@ export default function SettingsScreen() {
   const handleStepSizing = (
     key:
       | 'textSize'
+      | 'headerSize'
       | 'castSize'
       | 'tagSize'
       | 'rowDensity'
       | 'seasonEpisodeSize'
       | 'posterSize'
+      | 'posterGridSize'
+      | 'cardSize'
       | 'buttonSize'
       | 'providerSize'
-      | 'headerSize',
+      | 'ratingSize'
+      | 'statsCardSize'
+      | 'achievementSize'
+      | 'tabBarSize'
+      | 'modalPaddingSize',
     delta: number
   ) => {
     const currentVal = sizingConfig[key] || 'medium';
@@ -731,15 +722,23 @@ export default function SettingsScreen() {
   const renderSliderControlRow = (
     key:
       | 'textSize'
+      | 'headerSize'
       | 'castSize'
       | 'tagSize'
       | 'rowDensity'
       | 'seasonEpisodeSize'
       | 'posterSize'
+      | 'posterGridSize'
+      | 'cardSize'
       | 'buttonSize'
       | 'providerSize'
-      | 'headerSize',
+      | 'ratingSize'
+      | 'statsCardSize'
+      | 'achievementSize'
+      | 'tabBarSize'
+      | 'modalPaddingSize',
     title: string,
+    description: string,
     valueText: string
   ) => {
     const currentVal = (sizingConfig[key] || 'medium') as ElementScale;
@@ -750,6 +749,9 @@ export default function SettingsScreen() {
       <View key={key} style={styles.sliderControlRow}>
         <View style={styles.sliderInfo}>
           <Text style={[styles.sliderTitle, dynTypography.sliderTitle, { color: colors.text }]}>{title}</Text>
+          <Text style={[styles.sliderDesc, { color: colors.textSecondary, fontSize: Math.round(11 * textScale), lineHeight: Math.round(15 * textScale) }]}>
+            {description}
+          </Text>
           <Text style={[styles.sliderValueText, dynTypography.sliderValueText, { color: colors.primary }]}>
             {valueText}
           </Text>
@@ -887,7 +889,7 @@ export default function SettingsScreen() {
       {/* Top Overview Bar */}
       <View style={styles.topActionsRow}>
         <Text style={[styles.settingsOverviewText, dynTypography.settingsOverviewText, { color: colors.textSecondary }]}>
-          Preferences & Customization
+          App Preferences
         </Text>
         <Pressable
           style={[styles.toggleAllBtn, dynTypography.toggleAllBtn, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
@@ -904,18 +906,18 @@ export default function SettingsScreen() {
       </View>
 
       {/* ============================================================== */}
-      {/* 1. THEME & COLOR CUSTOMIZATION SECTION */}
+      {/* 1. APPEARANCE SECTION */}
       {/* ============================================================== */}
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <Pressable
           style={styles.accordionHeader}
           onPress={() => toggleSection('appearance')}>
           <View style={styles.accordionLeft}>
-            <Ionicons name="color-palette" size={Math.round(20 * headerScale)} color={colors.primary} />
+            <Ionicons name="color-palette-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
             <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Appearance & Colors</Text>
+              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Appearance</Text>
               <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                {mode === 'dark' ? 'Dark Mode' : 'Light Mode'} • {preset === 'custom' ? 'Custom Accent' : (THEME_PRESET_METAS.find((p) => p.id === preset)?.label || 'Theme')}
+                {mode === 'dark' ? 'Dark' : 'Light'} • {preset === 'custom' ? 'Custom' : getThemePresetMeta(preset, mode).label} • Size: {(sizingConfig.preset || 'default').replace(/^./, (c) => c.toUpperCase())}
               </Text>
             </View>
           </View>
@@ -929,7 +931,7 @@ export default function SettingsScreen() {
         {expandedSections.appearance && (
           <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
             <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Switch between Light and Dark mode, choose from AMOLED and curated nature presets, or pick your own custom accent colors.
+              Customize theme colors, light or dark mode, element sizes, and display options.
             </Text>
 
         {/* Mode Selector: Dark vs Light */}
@@ -989,6 +991,8 @@ export default function SettingsScreen() {
             const isSelected = preset === p.id;
             const isDynamicSupported = isDynamicThemeSupported();
             const isDynamic = p.id === 'dynamic';
+            const meta = getThemePresetMeta(p.id, mode);
+            const dotAccent = mode === 'light' && p.lightAccentPreview ? p.lightAccentPreview : p.accentPreview;
 
             return (
               <Pressable
@@ -1002,7 +1006,7 @@ export default function SettingsScreen() {
                   if (isDynamic && !isDynamicSupported) {
                     Alert.alert(
                       'Android 12+ Required',
-                      'Dynamic wallpaper color theming (Material You) requires Android 12 (API level 31) or newer.'
+                      'Dynamic wallpaper colors require Android 12 (API 31) or newer.'
                     );
                     return;
                   }
@@ -1019,7 +1023,7 @@ export default function SettingsScreen() {
                   <View
                     style={[
                       styles.presetAccentDot,
-                      { backgroundColor: p.accentPreview },
+                      { backgroundColor: dotAccent },
                     ]}
                   />
                 </View>
@@ -1031,7 +1035,7 @@ export default function SettingsScreen() {
                         styles.presetChipLabel,
                         { color: isSelected ? colors.primary : colors.text },
                       ]}>
-                      {p.label}
+                      {meta.label}
                     </Text>
                     {isDynamic && (
                       <View
@@ -1053,7 +1057,7 @@ export default function SettingsScreen() {
                     )}
                   </View>
                   <Text style={[styles.presetChipDesc, { color: colors.textMuted }]}>
-                    {p.description}
+                    {meta.description}
                   </Text>
                 </View>
 
@@ -1185,52 +1189,22 @@ export default function SettingsScreen() {
               </View>
             </View>
 
-                <View style={styles.sampleButtonsRow}>
-                  <View style={[styles.samplePrimaryBtn, { backgroundColor: colors.primary }]}>
-                    <Ionicons name="checkmark" size={14} color="#ffffff" />
-                    <Text style={styles.samplePrimaryBtnText}>Save to List</Text>
-                  </View>
-                  <View style={[styles.sampleSecondaryBtn, { borderColor: colors.cardBorder, backgroundColor: colors.inputBg }]}>
-                    <Text style={[styles.sampleSecondaryBtnText, { color: colors.textSecondary }]}>Cancel</Text>
-                  </View>
-                </View>
+            <View style={styles.sampleButtonsRow}>
+              <View style={[styles.samplePrimaryBtn, { backgroundColor: colors.primary }]}>
+                <Ionicons name="checkmark" size={14} color="#ffffff" />
+                <Text style={styles.samplePrimaryBtnText}>Save to List</Text>
+              </View>
+              <View style={[styles.sampleSecondaryBtn, { borderColor: colors.cardBorder, backgroundColor: colors.inputBg }]}>
+                <Text style={[styles.sampleSecondaryBtnText, { color: colors.textSecondary }]}>Cancel</Text>
               </View>
             </View>
           </View>
-        )}
-      </View>
+        </View>
 
-      {/* ============================================================== */}
-      {/* 2. GRANULAR SIZING & DISPLAY SETTINGS */}
-      {/* ============================================================== */}
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <Pressable
-          style={styles.accordionHeader}
-          onPress={() => toggleSection('sizing')}>
-          <View style={styles.accordionLeft}>
-            <Ionicons name="resize" size={Math.round(20 * headerScale)} color={colors.primary} />
-            <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Element Sizes & Density</Text>
-              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                Preset: {sizingConfig.preset?.toUpperCase() || 'CUSTOM'} • Text: {sizingConfig.textSize.toUpperCase()}
-              </Text>
-            </View>
-          </View>
-          <Ionicons
-            name={expandedSections.sizing ? 'chevron-up' : 'chevron-down'}
-            size={Math.round(18 * headerScale)}
-            color={colors.textSecondary}
-          />
-        </Pressable>
+        <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 18 }]} />
 
-        {expandedSections.sizing && (
-          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
-            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Fine-tune element sizes without overlapping or breaking layouts. Choose a preset or adjust sliders below.
-            </Text>
-
-        {/* Master Preset Buttons */}
-        <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>MASTER DENSITY PRESETS</Text>
+        {/* Element Sizes & Density */}
+        <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>SIZE PRESETS</Text>
         <View style={styles.presetButtonsRow}>
           {(['compact', 'default', 'large'] as DensityPreset[]).map((p) => {
             const isSelected = sizingConfig.preset === p;
@@ -1260,16 +1234,103 @@ export default function SettingsScreen() {
 
         <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder }]} />
 
-        {/* Sliders 1 - 9 using dynamic live scaling */}
-        {renderSliderControlRow('textSize', 'Synopsis & Text Size', SCALE_LABELS[sizingConfig.textSize])}
-        {renderSliderControlRow('castSize', 'Cast Cards & Avatars', SCALE_LABELS[sizingConfig.castSize])}
-        {renderSliderControlRow('tagSize', 'Tags & Badges', SCALE_LABELS[sizingConfig.tagSize])}
-        {renderSliderControlRow('rowDensity', 'Episode Rows Padding', ROW_SCALE_LABELS[sizingConfig.rowDensity])}
-        {renderSliderControlRow('seasonEpisodeSize', 'Season & Episode List Size', SCALE_LABELS[sizingConfig.seasonEpisodeSize || 'medium'])}
-        {renderSliderControlRow('posterSize', 'Poster & Artwork Scale', SCALE_LABELS[sizingConfig.posterSize || 'medium'])}
-        {renderSliderControlRow('buttonSize', 'Buttons & Touch Targets', SCALE_LABELS[sizingConfig.buttonSize || 'medium'])}
-        {renderSliderControlRow('providerSize', 'Watch Provider Chips', SCALE_LABELS[sizingConfig.providerSize || 'medium'])}
-        {renderSliderControlRow('headerSize', 'Headers & Section Titles', SCALE_LABELS[sizingConfig.headerSize || 'medium'])}
+        <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>ELEMENT SIZES</Text>
+        {renderSliderControlRow(
+          'textSize',
+          'Body Text & Synopsis',
+          'Descriptions, reviews, notes, and general reading text',
+          SCALE_LABELS[sizingConfig.textSize]
+        )}
+        {renderSliderControlRow(
+          'headerSize',
+          'Headers & Titles',
+          'Page titles, section headings, and media titles',
+          SCALE_LABELS[sizingConfig.headerSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'cardSize',
+          'Media Cards',
+          'Spacing and inner padding on list and search cards',
+          SCALE_LABELS[sizingConfig.cardSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'posterSize',
+          'List & Detail Posters',
+          'Poster artwork size on cards and detail pages',
+          SCALE_LABELS[sizingConfig.posterSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'posterGridSize',
+          'Watchlist Grid Columns',
+          'Adjusts poster size and column count in grid view',
+          SCALE_LABELS[sizingConfig.posterGridSize || sizingConfig.posterSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'castSize',
+          'Cast Photos',
+          'Actor portrait size and spacing in cast lists',
+          SCALE_LABELS[sizingConfig.castSize]
+        )}
+        {renderSliderControlRow(
+          'tagSize',
+          'Tags & Status Badges',
+          'Genre pills, status labels, and release countdown chips',
+          SCALE_LABELS[sizingConfig.tagSize]
+        )}
+        {renderSliderControlRow(
+          'ratingSize',
+          'Rating Stars & Scores',
+          'Score badges on cards, grid posters, and episode rows',
+          SCALE_LABELS[sizingConfig.ratingSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'providerSize',
+          'Streaming Logos',
+          'Service icons on detail screens and settings',
+          SCALE_LABELS[sizingConfig.providerSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'seasonEpisodeSize',
+          'Season & Episode Lists',
+          'Season titles, episode rows, thumbnails, and checkboxes',
+          SCALE_LABELS[sizingConfig.seasonEpisodeSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'rowDensity',
+          'Episode Row Spacing',
+          'Vertical breathing room between episode rows',
+          ROW_SCALE_LABELS[sizingConfig.rowDensity]
+        )}
+        {renderSliderControlRow(
+          'buttonSize',
+          'Buttons & Controls',
+          'Height and padding of action buttons and steppers',
+          SCALE_LABELS[sizingConfig.buttonSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'statsCardSize',
+          'Stats & Insight Cards',
+          'Card padding and numbers on the Stats tab',
+          SCALE_LABELS[sizingConfig.statsCardSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'achievementSize',
+          'Achievements & Badges',
+          'Trophy badge size, card padding, and progress bars',
+          SCALE_LABELS[sizingConfig.achievementSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'tabBarSize',
+          'Bottom Navigation Bar',
+          'Height, icon size, and labels on the bottom tab bar',
+          SCALE_LABELS[sizingConfig.tabBarSize || 'medium']
+        )}
+        {renderSliderControlRow(
+          'modalPaddingSize',
+          'Pop-up Sheet Spacing',
+          'Inner margins inside detail sheets and sync pop-ups',
+          SCALE_LABELS[sizingConfig.modalPaddingSize || 'medium']
+        )}
 
         {/* Live Interactive Sizing Preview Box */}
         <View style={[styles.previewBox, { backgroundColor: colors.cardSelected, borderColor: colors.cardBorder }]}>
@@ -1375,14 +1436,15 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Display Toggles */}
+        {/* Display Options */}
         <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder }]} />
+        <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>DISPLAY OPTIONS</Text>
 
         <View style={styles.toggleRow}>
           <View style={styles.toggleTextContainer}>
-            <Text style={[styles.toggleLabel, { color: colors.text }]}>Season & Episode Images</Text>
+            <Text style={[styles.toggleLabel, { color: colors.text }]}>Episode Thumbnails</Text>
             <Text style={[styles.toggleDescription, { color: colors.textSecondary }]}>
-              Show 16:9 thumbnail previews for episodes and season posters.
+              Show preview images for episodes and seasons.
             </Text>
           </View>
           <Switch
@@ -1397,9 +1459,9 @@ export default function SettingsScreen() {
 
         <View style={styles.toggleRow}>
           <View style={styles.toggleTextContainer}>
-            <Text style={[styles.toggleLabel, { color: colors.text }]}>Actor & Cast Profile Images</Text>
+            <Text style={[styles.toggleLabel, { color: colors.text }]}>Cast Photos</Text>
             <Text style={[styles.toggleDescription, { color: colors.textSecondary }]}>
-              Show circular actor photos in the cast carousel and details sheet.
+              Show actor photos in the cast row and detail sheets.
             </Text>
           </View>
           <Switch
@@ -1414,9 +1476,9 @@ export default function SettingsScreen() {
 
         <View style={styles.toggleRow}>
           <View style={styles.toggleTextContainer}>
-            <Text style={[styles.toggleLabel, { color: colors.text }]}>Full Cast Mode</Text>
+            <Text style={[styles.toggleLabel, { color: colors.text }]}>Full Cast List</Text>
             <Text style={[styles.toggleDescription, { color: colors.textSecondary }]}>
-              Display all available actors in the cast carousel instead of only top 10.
+              Show all listed actors instead of only the top 10.
             </Text>
           </View>
           <Switch
@@ -1433,7 +1495,7 @@ export default function SettingsScreen() {
           <View style={styles.toggleTextContainer}>
             <Text style={[styles.toggleLabel, { color: colors.text }]}>Season Specials (Season 0)</Text>
             <Text style={[styles.toggleDescription, { color: colors.textSecondary }]}>
-              Show specials and bonus episodes in the seasons list. Excludes them from regular completion counts.
+              Include bonus episodes in season lists. Excluded from regular totals.
             </Text>
           </View>
           <Switch
@@ -1450,7 +1512,7 @@ export default function SettingsScreen() {
           <View style={styles.toggleTextContainer}>
             <Text style={[styles.toggleLabel, { color: colors.text }]}>Official Trailers (YouTube)</Text>
             <Text style={[styles.toggleDescription, { color: colors.textSecondary }]}>
-              Opt-in: fetches official trailer links from TMDB on detail pages and caches them locally. Off by default to avoid spoilers.
+              Show official trailer links on detail pages. Off by default to avoid spoilers.
             </Text>
           </View>
           <Switch
@@ -1468,21 +1530,486 @@ export default function SettingsScreen() {
       </View>
 
       {/* ============================================================== */}
-      {/* STREAMING & WATCH PROVIDERS */}
+      {/* 2. VIBRATIONS SECTION */}
+      {/* ============================================================== */}
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <Pressable
+          style={styles.accordionHeader}
+          onPress={() => toggleSection('vibrations')}>
+          <View style={styles.accordionLeft}>
+            <MaterialCommunityIcons name="vibrate" size={Math.round(20 * headerScale)} color={colors.primary} />
+            <View style={styles.accordionTextGroup}>
+              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Vibrations</Text>
+              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
+                {hapticIntensity === 'off'
+                  ? 'Off'
+                  : hapticIntensity.charAt(0).toUpperCase() + hapticIntensity.slice(1)}
+              </Text>
+            </View>
+          </View>
+          <Ionicons
+            name={expandedSections.vibrations ? 'chevron-up' : 'chevron-down'}
+            size={Math.round(18 * headerScale)}
+            color={colors.textSecondary}
+          />
+        </Pressable>
+
+        {expandedSections.vibrations && (
+          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
+              Choose how strong vibrations feel when tapping buttons, checkmarks, or steppers.
+            </Text>
+
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>VIBRATION STRENGTH</Text>
+            <View style={[styles.modeSegmentContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              {(
+                [
+                  { id: 'off', label: 'Off', dots: 0 },
+                  { id: 'light', label: 'Light', dots: 1 },
+                  { id: 'medium', label: 'Medium', dots: 2 },
+                  { id: 'heavy', label: 'Heavy', dots: 3 },
+                ] as const
+              ).map((opt) => {
+                const isSelected = hapticIntensity === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    style={[
+                      styles.modeSegmentBtn,
+                      dynTypography.modeSegmentBtn,
+                      isSelected && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
+                    ]}
+                    onPress={() => {
+                      void setHapticIntensity(opt.id);
+                    }}>
+                    {opt.dots === 0 ? (
+                      <Ionicons
+                        name="close-circle-outline"
+                        size={Math.round(14 * buttonScale)}
+                        color={isSelected ? '#ffffff' : colors.textSecondary}
+                      />
+                    ) : (
+                      <View style={styles.hapticDotsRow}>
+                        {Array.from({ length: opt.dots }).map((_, i) => (
+                          <View
+                            key={i}
+                            style={[
+                              styles.hapticDot,
+                              { backgroundColor: isSelected ? '#ffffff' : colors.textSecondary },
+                            ]}
+                          />
+                        ))}
+                      </View>
+                    )}
+                    <Text
+                      style={[
+                        styles.modeSegmentText,
+                        dynTypography.modeSegmentText,
+                        { color: isSelected ? '#ffffff' : colors.textSecondary },
+                      ]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.hapticHintRow, { backgroundColor: colors.cardSelected, borderColor: colors.cardBorder }]}>
+              <Ionicons name="information-circle-outline" size={Math.round(16 * textScale)} color={colors.primary} />
+              <Text style={[styles.hapticHintText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                {hapticIntensity === 'off'
+                  ? 'All vibrations are turned off.'
+                  : hapticIntensity === 'light'
+                  ? 'Gentle taps on buttons and toggles.'
+                  : hapticIntensity === 'medium'
+                  ? 'Balanced vibration for everyday taps (Default).'
+                  : 'Stronger vibration for key actions.'}
+              </Text>
+            </View>
+          </View>
+        )}
+      </View>
+
+      {/* ============================================================== */}
+      {/* 3. DATE, TIME & REGION SECTION */}
+      {/* ============================================================== */}
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <Pressable
+          style={styles.accordionHeader}
+          onPress={() => toggleSection('regional')}>
+          <View style={styles.accordionLeft}>
+            <Ionicons name="globe-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
+            <View style={styles.accordionTextGroup}>
+              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Date, Time & Region</Text>
+              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
+                {dateFormat} • {timeFormat === '24h' ? '24h' : '12h'} • {selectedRegion}
+              </Text>
+            </View>
+          </View>
+          <Ionicons
+            name={expandedSections.regional ? 'chevron-up' : 'chevron-down'}
+            size={Math.round(18 * headerScale)}
+            color={colors.textSecondary}
+          />
+        </Pressable>
+
+        {expandedSections.regional && (
+          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
+              Set date and clock formats, release countdowns, movie region, and local timezone.
+            </Text>
+
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>DATE FORMAT</Text>
+
+            <View style={styles.dateFormatList}>
+              {DATE_FORMAT_OPTIONS.map((opt) => {
+                const isSelected = dateFormat === opt.id;
+                const liveSample = getTodayFormatted(opt.id);
+                return (
+                  <Pressable
+                    key={opt.id}
+                    style={[
+                      styles.dateFormatOptionRow,
+                      {
+                        backgroundColor: isSelected ? colors.cardSelected : colors.inputBg,
+                        borderColor: isSelected ? colors.primary : colors.cardBorder,
+                      },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      void setDateFormat(opt.id);
+                    }}>
+                    <View style={styles.dateFormatTextContainer}>
+                      <View style={styles.dateFormatTitleRow}>
+                        <Text style={[styles.dateFormatName, { color: colors.text, fontSize: 13.5 * textScale }]}>{opt.label}</Text>
+                        <View style={[styles.dateFormatBadge, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}>
+                          <Text style={[styles.dateFormatBadgeText, { color: colors.primary, fontSize: 10.5 * textScale }]}>
+                            {opt.description}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={[styles.dateFormatSample, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                        Today: <Text style={{ color: colors.primary, fontWeight: '700' }}>{liveSample}</Text>
+                      </Text>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.radioCircle,
+                        {
+                          borderColor: isSelected ? colors.primary : colors.cardBorder,
+                          backgroundColor: isSelected ? colors.primary : 'transparent',
+                        },
+                      ]}>
+                      {isSelected && <Ionicons name="checkmark" size={12} color="#ffffff" />}
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Time / Clock Display Format Selector */}
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 18 }]}>
+              CLOCK FORMAT
+            </Text>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+              Choose 24-hour or 12-hour AM/PM time across schedules and countdowns.
+            </Text>
+            <View style={[styles.modeSegmentContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              <Pressable
+                style={[
+                  styles.modeSegmentBtn,
+                  dynTypography.modeSegmentBtn,
+                  timeFormat === '24h' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  void setTimeFormat('24h');
+                }}>
+                <Text
+                  style={[
+                    styles.modeSegmentText,
+                    dynTypography.modeSegmentText,
+                    { color: timeFormat === '24h' ? '#ffffff' : colors.textSecondary },
+                  ]}>
+                  24-Hour (21:00)
+                </Text>
+              </Pressable>
+
+              <Pressable
+                style={[
+                  styles.modeSegmentBtn,
+                  dynTypography.modeSegmentBtn,
+                  timeFormat === '12h' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  void setTimeFormat('12h');
+                }}>
+                <Text
+                  style={[
+                    styles.modeSegmentText,
+                    dynTypography.modeSegmentText,
+                    { color: timeFormat === '12h' ? '#ffffff' : colors.textSecondary },
+                  ]}>
+                  12-Hour (09:00 PM)
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginTop: 18, marginBottom: 4 }]} />
+
+            {/* Upcoming Release Badges Toggle */}
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleTextContainer}>
+                <Text style={[styles.toggleLabel, { color: colors.text, fontSize: 13.5 * textScale }]}>Release Countdowns</Text>
+                <Text style={[styles.toggleDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
+                  Show countdown badges like &ldquo;Today&rdquo;, &ldquo;Tomorrow&rdquo;, or &ldquo;In 4 days&rdquo; on upcoming movies and episodes.
+                </Text>
+              </View>
+              <Switch
+                value={remindersEnabled}
+                onValueChange={(val) => {
+                  triggerHaptic('selection');
+                  void setRemindersEnabled(val);
+                }}
+                trackColor={{ false: colors.cardBorder, true: colors.primary }}
+                thumbColor="#ffffff"
+              />
+            </View>
+
+            {/* Region Mode Toggle */}
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 16 }]}>
+              MOVIE RELEASE REGION
+            </Text>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+              Matches cinema and digital movie release dates to your country.
+            </Text>
+            <View style={[styles.modeSegmentContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              <Pressable
+                style={[
+                  styles.modeSegmentBtn,
+                  dynTypography.modeSegmentBtn,
+                  regionMode === 'auto' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  void setRegionMode('auto');
+                }}>
+                <Ionicons
+                  name="locate-outline"
+                  size={Math.round(15 * buttonScale)}
+                  color={regionMode === 'auto' ? '#ffffff' : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.modeSegmentText,
+                    dynTypography.modeSegmentText,
+                    { color: regionMode === 'auto' ? '#ffffff' : colors.textSecondary },
+                  ]}>
+                  Auto (System)
+                </Text>
+              </Pressable>
+
+              <Pressable
+                style={[
+                  styles.modeSegmentBtn,
+                  dynTypography.modeSegmentBtn,
+                  regionMode === 'manual' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  void setRegionMode('manual');
+                }}>
+                <Ionicons
+                  name="options-outline"
+                  size={Math.round(15 * buttonScale)}
+                  color={regionMode === 'manual' ? '#ffffff' : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.modeSegmentText,
+                    dynTypography.modeSegmentText,
+                    { color: regionMode === 'manual' ? '#ffffff' : colors.textSecondary },
+                  ]}>
+                  Manual Selection
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Popular Regions Selector */}
+            {regionMode === 'manual' && (
+              <View style={{ marginTop: 12 }}>
+                <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+                  Selected: <Text style={{ color: colors.primary, fontWeight: '700' }}>{selectedRegion}</Text> - {POPULAR_REGIONS.find((r) => r.code === selectedRegion)?.name || 'Custom'}
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {POPULAR_REGIONS.map((reg) => {
+                    const isSelected = selectedRegion === reg.code;
+                    return (
+                      <Pressable
+                        key={reg.code}
+                        style={[
+                          styles.regionChip,
+                          {
+                            backgroundColor: isSelected ? colors.primaryBg : colors.inputBg,
+                            borderColor: isSelected ? colors.primary : colors.cardBorder,
+                          },
+                        ]}
+                        onPress={() => {
+                          triggerHaptic('selection');
+                          void setSelectedRegion(reg.code);
+                        }}>
+                        <Text
+                          style={[
+                            styles.regionChipCode,
+                            { color: isSelected ? colors.primary : colors.text, fontSize: 12 * textScale },
+                          ]}>
+                          {reg.code}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.regionChipName,
+                            { color: isSelected ? colors.primary : colors.textSecondary, fontSize: 10 * textScale },
+                          ]}>
+                          {reg.name}
+                        </Text>
+                        {isSelected && (
+                          <Ionicons name="checkmark-circle" size={Math.round(14 * textScale)} color={colors.primary} />
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
+            {/* Timezone Mode Toggle */}
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 20 }]}>
+              TIMEZONE
+            </Text>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+              Keeps episode air dates and &ldquo;Today / Tomorrow&rdquo; labels matched to your clock.
+            </Text>
+            <View style={[styles.modeSegmentContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              <Pressable
+                style={[
+                  styles.modeSegmentBtn,
+                  dynTypography.modeSegmentBtn,
+                  timezoneMode === 'auto' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  void setTimezoneMode('auto');
+                }}>
+                <Ionicons
+                  name="time-outline"
+                  size={Math.round(15 * buttonScale)}
+                  color={timezoneMode === 'auto' ? '#ffffff' : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.modeSegmentText,
+                    dynTypography.modeSegmentText,
+                    { color: timezoneMode === 'auto' ? '#ffffff' : colors.textSecondary },
+                  ]}>
+                  Auto (System)
+                </Text>
+              </Pressable>
+
+              <Pressable
+                style={[
+                  styles.modeSegmentBtn,
+                  dynTypography.modeSegmentBtn,
+                  timezoneMode === 'manual' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  void setTimezoneMode('manual');
+                }}>
+                <Ionicons
+                  name="options-outline"
+                  size={Math.round(15 * buttonScale)}
+                  color={timezoneMode === 'manual' ? '#ffffff' : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.modeSegmentText,
+                    dynTypography.modeSegmentText,
+                    { color: timezoneMode === 'manual' ? '#ffffff' : colors.textSecondary },
+                  ]}>
+                  Manual Selection
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Timezones Selector */}
+            {timezoneMode === 'manual' && (
+              <View style={{ marginTop: 12 }}>
+                <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+                  Active Timezone: <Text style={{ color: colors.primary, fontWeight: '700' }}>{selectedTimezone}</Text>
+                </Text>
+                <View style={{ gap: 6 }}>
+                  {POPULAR_TIMEZONES.map((tz) => {
+                    const isSelected = selectedTimezone === tz.id;
+                    return (
+                      <Pressable
+                        key={tz.id}
+                        style={[
+                          styles.tzRow,
+                          {
+                            backgroundColor: isSelected ? colors.primaryBg : colors.inputBg,
+                            borderColor: isSelected ? colors.primary : colors.cardBorder,
+                          },
+                        ]}
+                        onPress={() => {
+                          triggerHaptic('selection');
+                          void setSelectedTimezone(tz.id);
+                        }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.tzLabel, { color: isSelected ? colors.primary : colors.text, fontSize: 13 * textScale }]}>
+                            {tz.label}
+                          </Text>
+                          <Text style={[styles.tzId, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
+                            {tz.id}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.radioCircle,
+                            {
+                              borderColor: isSelected ? colors.primary : colors.cardBorder,
+                              backgroundColor: isSelected ? colors.primary : 'transparent',
+                            },
+                          ]}>
+                          {isSelected && <Ionicons name="checkmark" size={12} color="#ffffff" />}
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+
+      {/* ============================================================== */}
+      {/* 4. STREAMING SERVICES SECTION */}
       {/* ============================================================== */}
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <Pressable
           style={styles.accordionHeader}
           onPress={() => toggleSection('streaming')}>
           <View style={styles.accordionLeft}>
-            <Ionicons name="tv-outline" size={20} color={colors.primary} />
+            <Ionicons name="play-circle-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
             <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, { color: colors.text, fontSize: 15 * headerScale }]}>
-                Streaming & Watch Providers
+              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>
+                Streaming Services
               </Text>
-              <Text style={[styles.accordionSubtitle, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
                 {streamingDisplayStrategy === 'all'
-                  ? 'All Providers'
+                  ? 'All Services'
                   : streamingDisplayStrategy === 'subscribed'
                   ? 'Subscribed Only'
                   : 'Hidden'}{' '}
@@ -1492,20 +2019,20 @@ export default function SettingsScreen() {
           </View>
           <Ionicons
             name={expandedSections.streaming ? 'chevron-up' : 'chevron-down'}
-            size={18}
+            size={Math.round(18 * headerScale)}
             color={colors.textSecondary}
           />
         </Pressable>
 
         {expandedSections.streaming && (
           <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
-            <Text style={[styles.cardDescription, { color: colors.textSecondary, fontSize: 12.5 * textScale }]}>
-              Configure streaming provider visibility and select the services you subscribe to. These are used to highlight availability and incorporate streaming logos onto release alert cards.
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
+              Choose how streaming availability appears and pick the services you subscribe to.
             </Text>
 
             {/* Strategy 1: Display Mode */}
-            <Text style={[styles.subControlLabel, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-              STREAMING AVAILABILITY DISPLAY
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              AVAILABILITY DISPLAY
             </Text>
             <View style={styles.providerStrategyRow}>
               {(
@@ -1560,8 +2087,8 @@ export default function SettingsScreen() {
             <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder }]} />
 
             {/* Strategy 2: Streaming Region Preference */}
-            <Text style={[styles.subControlLabel, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-              STREAMING REGION STRATEGY
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              STREAMING REGION
             </Text>
             <View style={styles.streamingRegionOptionsRow}>
               {(
@@ -1632,7 +2159,7 @@ export default function SettingsScreen() {
 
             {/* Scope Tabs */}
             <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
-              CATALOG SCOPE & REGION
+              BROWSE CATALOG
             </Text>
             <View style={styles.providerScopeTabsRow}>
               <Pressable
@@ -1896,494 +2423,7 @@ export default function SettingsScreen() {
       </View>
 
       {/* ============================================================== */}
-      {/* 3. HAPTIC FEEDBACK & TACTILE RESPONSES */}
-      {/* ============================================================== */}
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <Pressable
-          style={styles.accordionHeader}
-          onPress={() => toggleSection('haptics')}>
-          <View style={styles.accordionLeft}>
-            <Ionicons name="hardware-chip-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
-            <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Haptic Feedback</Text>
-              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                Intensity: {hapticIntensity === 'off' ? 'Off' : `${hapticIntensity.toUpperCase()} (${hapticIntensity === 'light' ? '•' : hapticIntensity === 'medium' ? '••' : '•••'})`}
-              </Text>
-            </View>
-          </View>
-          <Ionicons
-            name={expandedSections.haptics ? 'chevron-up' : 'chevron-down'}
-            size={Math.round(18 * headerScale)}
-            color={colors.textSecondary}
-          />
-        </Pressable>
-
-        {expandedSections.haptics && (
-          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
-            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Control tactile vibrations for button presses, status updates, episode checkmarks, and rewatch steppers. Tap any level to test.
-            </Text>
-
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>FEEDBACK INTENSITY</Text>
-            <View style={[styles.modeSegmentContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              {(
-                [
-                  { id: 'off', label: 'Off', dots: 0 },
-                  { id: 'light', label: 'Light', dots: 1 },
-                  { id: 'medium', label: 'Medium', dots: 2 },
-                  { id: 'heavy', label: 'Heavy', dots: 3 },
-                ] as const
-              ).map((opt) => {
-                const isSelected = hapticIntensity === opt.id;
-                return (
-                  <Pressable
-                    key={opt.id}
-                    style={[
-                      styles.modeSegmentBtn,
-                      dynTypography.modeSegmentBtn,
-                      isSelected && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
-                    ]}
-                    onPress={() => {
-                      void setHapticIntensity(opt.id);
-                    }}>
-                    {opt.dots === 0 ? (
-                      <Ionicons
-                        name="close-circle-outline"
-                        size={Math.round(14 * buttonScale)}
-                        color={isSelected ? '#ffffff' : colors.textSecondary}
-                      />
-                    ) : (
-                      <View style={styles.hapticDotsRow}>
-                        {Array.from({ length: opt.dots }).map((_, i) => (
-                          <View
-                            key={i}
-                            style={[
-                              styles.hapticDot,
-                              { backgroundColor: isSelected ? '#ffffff' : colors.textSecondary },
-                            ]}
-                          />
-                        ))}
-                      </View>
-                    )}
-                    <Text
-                      style={[
-                        styles.modeSegmentText,
-                        dynTypography.modeSegmentText,
-                        { color: isSelected ? '#ffffff' : colors.textSecondary },
-                      ]}>
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={[styles.hapticHintRow, { backgroundColor: colors.cardSelected, borderColor: colors.cardBorder }]}>
-              <Ionicons name="information-circle-outline" size={Math.round(16 * textScale)} color={colors.primary} />
-              <Text style={[styles.hapticHintText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
-                {hapticIntensity === 'off'
-                  ? 'Tactile feedback is completely disabled.'
-                  : hapticIntensity === 'light'
-                  ? 'Gentle subtle clicks on taps and toggles.'
-                  : hapticIntensity === 'medium'
-                  ? 'Standard balanced tactile feel for key interactions (Default).'
-                  : 'Strong, distinct vibrations for maximum tactile response.'}
-              </Text>
-            </View>
-          </View>
-        )}
-      </View>
-
-      {/* ============================================================== */}
-      {/* 4. DATE & TIME DISPLAY FORMAT PREFERENCES */}
-      {/* ============================================================== */}
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <Pressable
-          style={styles.accordionHeader}
-          onPress={() => toggleSection('dates')}>
-          <View style={styles.accordionLeft}>
-            <Ionicons name="calendar-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
-            <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Date & Time Format</Text>
-              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                {dateFormat} • {timeFormat === '24h' ? '24-Hour (21:00)' : '12-Hour (09:00 PM)'}
-              </Text>
-            </View>
-          </View>
-          <Ionicons
-            name={expandedSections.dates ? 'chevron-up' : 'chevron-down'}
-            size={Math.round(18 * headerScale)}
-            color={colors.textSecondary}
-          />
-        </Pressable>
-
-        {expandedSections.dates && (
-          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
-            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Choose your preferred format for dates displayed across BingeLog (started dates, completion dates, episode air dates, and timeline logs).
-            </Text>
-
-            <View style={styles.dateFormatList}>
-              {DATE_FORMAT_OPTIONS.map((opt) => {
-                const isSelected = dateFormat === opt.id;
-                const liveSample = getTodayFormatted(opt.id);
-                return (
-                  <Pressable
-                    key={opt.id}
-                    style={[
-                      styles.dateFormatOptionRow,
-                      {
-                        backgroundColor: isSelected ? colors.cardSelected : colors.inputBg,
-                        borderColor: isSelected ? colors.primary : colors.cardBorder,
-                      },
-                    ]}
-                    onPress={() => {
-                      triggerHaptic('selection');
-                      void setDateFormat(opt.id);
-                    }}>
-                    <View style={styles.dateFormatTextContainer}>
-                      <View style={styles.dateFormatTitleRow}>
-                        <Text style={[styles.dateFormatName, { color: colors.text, fontSize: 13.5 * textScale }]}>{opt.label}</Text>
-                        <View style={[styles.dateFormatBadge, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}>
-                          <Text style={[styles.dateFormatBadgeText, { color: colors.primary, fontSize: 10.5 * textScale }]}>
-                            {opt.description}
-                          </Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.dateFormatSample, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
-                        Today: <Text style={{ color: colors.primary, fontWeight: '700' }}>{liveSample}</Text>
-                      </Text>
-                    </View>
-
-                    <View
-                      style={[
-                        styles.radioCircle,
-                        {
-                          borderColor: isSelected ? colors.primary : colors.cardBorder,
-                          backgroundColor: isSelected ? colors.primary : 'transparent',
-                        },
-                      ]}>
-                      {isSelected && <Ionicons name="checkmark" size={12} color="#ffffff" />}
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {/* Time / Clock Display Format Selector */}
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 18 }]}>
-              TIME DISPLAY FORMAT
-            </Text>
-            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-              Select 24-hour clock (e.g. 21:00) or 12-hour AM/PM format (e.g. 09:00 PM) for notification schedules and release countdowns.
-            </Text>
-            <View style={[styles.modeSegmentContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <Pressable
-                style={[
-                  styles.modeSegmentBtn,
-                  dynTypography.modeSegmentBtn,
-                  timeFormat === '24h' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
-                ]}
-                onPress={() => {
-                  triggerHaptic('selection');
-                  void setTimeFormat('24h');
-                }}>
-                <Text
-                  style={[
-                    styles.modeSegmentText,
-                    dynTypography.modeSegmentText,
-                    { color: timeFormat === '24h' ? '#ffffff' : colors.textSecondary },
-                  ]}>
-                  24-Hour (21:00)
-                </Text>
-              </Pressable>
-
-              <Pressable
-                style={[
-                  styles.modeSegmentBtn,
-                  dynTypography.modeSegmentBtn,
-                  timeFormat === '12h' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
-                ]}
-                onPress={() => {
-                  triggerHaptic('selection');
-                  void setTimeFormat('12h');
-                }}>
-                <Text
-                  style={[
-                    styles.modeSegmentText,
-                    dynTypography.modeSegmentText,
-                    { color: timeFormat === '12h' ? '#ffffff' : colors.textSecondary },
-                  ]}>
-                  12-Hour (09:00 PM)
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        )}
-      </View>
-
-      {/* ============================================================== */}
-      {/* 5. REGION, TIMEZONE & RELEASE REMINDERS SECTION */}
-      {/* ============================================================== */}
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <Pressable
-          style={styles.accordionHeader}
-          onPress={() => toggleSection('regional')}>
-          <View style={styles.accordionLeft}>
-            <Ionicons name="globe-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
-            <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Region & Timezone</Text>
-              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                Region: {selectedRegion} ({regionMode}) | TZ: {selectedTimezone.split('/').pop()?.replace(/_/g, ' ') || selectedTimezone}
-              </Text>
-            </View>
-          </View>
-          <Ionicons
-            name={expandedSections.regional ? 'chevron-up' : 'chevron-down'}
-            size={Math.round(18 * headerScale)}
-            color={colors.textSecondary}
-          />
-        </Pressable>
-
-        {expandedSections.regional && (
-          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
-            {/* Upcoming Release Badges & Reminders Toggle */}
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleTextContainer}>
-                <Text style={[styles.toggleLabel, { color: colors.text, fontSize: 13.5 * textScale }]}>Release Countdowns & Badges</Text>
-                <Text style={[styles.toggleDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-                  Display countdown indicators (e.g. &ldquo;Today&rdquo;, &ldquo;Tomorrow&rdquo;, &ldquo;In 4 days&rdquo;) on unreleased movies and upcoming TV episodes across your watchlist.
-                </Text>
-              </View>
-              <Switch
-                value={remindersEnabled}
-                onValueChange={(val) => {
-                  triggerHaptic('selection');
-                  void setRemindersEnabled(val);
-                }}
-                trackColor={{ false: colors.cardBorder, true: colors.primary }}
-                thumbColor="#ffffff"
-              />
-            </View>
-
-            {/* Region Mode Toggle */}
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 16 }]}>
-              RELEASE REGION (MOVIES)
-            </Text>
-            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-              Determines theatrical and digital premiere dates for movies so release countdowns match your location.
-            </Text>
-            <View style={[styles.modeSegmentContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <Pressable
-                style={[
-                  styles.modeSegmentBtn,
-                  dynTypography.modeSegmentBtn,
-                  regionMode === 'auto' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
-                ]}
-                onPress={() => {
-                  triggerHaptic('selection');
-                  void setRegionMode('auto');
-                }}>
-                <Ionicons
-                  name="locate-outline"
-                  size={Math.round(15 * buttonScale)}
-                  color={regionMode === 'auto' ? '#ffffff' : colors.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.modeSegmentText,
-                    dynTypography.modeSegmentText,
-                    { color: regionMode === 'auto' ? '#ffffff' : colors.textSecondary },
-                  ]}>
-                  Auto (System)
-                </Text>
-              </Pressable>
-
-              <Pressable
-                style={[
-                  styles.modeSegmentBtn,
-                  dynTypography.modeSegmentBtn,
-                  regionMode === 'manual' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
-                ]}
-                onPress={() => {
-                  triggerHaptic('selection');
-                  void setRegionMode('manual');
-                }}>
-                <Ionicons
-                  name="options-outline"
-                  size={Math.round(15 * buttonScale)}
-                  color={regionMode === 'manual' ? '#ffffff' : colors.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.modeSegmentText,
-                    dynTypography.modeSegmentText,
-                    { color: regionMode === 'manual' ? '#ffffff' : colors.textSecondary },
-                  ]}>
-                  Manual Selection
-                </Text>
-              </Pressable>
-            </View>
-
-            {/* Popular Regions Selector */}
-            {regionMode === 'manual' && (
-              <View style={{ marginTop: 12 }}>
-                <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-                  Selected: <Text style={{ color: colors.primary, fontWeight: '700' }}>{selectedRegion}</Text> - {POPULAR_REGIONS.find((r) => r.code === selectedRegion)?.name || 'Custom'}
-                </Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {POPULAR_REGIONS.map((reg) => {
-                    const isSelected = selectedRegion === reg.code;
-                    return (
-                      <Pressable
-                        key={reg.code}
-                        style={[
-                          styles.regionChip,
-                          {
-                            backgroundColor: isSelected ? colors.primaryBg : colors.inputBg,
-                            borderColor: isSelected ? colors.primary : colors.cardBorder,
-                          },
-                        ]}
-                        onPress={() => {
-                          triggerHaptic('selection');
-                          void setSelectedRegion(reg.code);
-                        }}>
-                        <Text
-                          style={[
-                            styles.regionChipCode,
-                            { color: isSelected ? colors.primary : colors.text, fontSize: 12 * textScale },
-                          ]}>
-                          {reg.code}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.regionChipName,
-                            { color: isSelected ? colors.primary : colors.textSecondary, fontSize: 10 * textScale },
-                          ]}>
-                          {reg.name}
-                        </Text>
-                        {isSelected && (
-                          <Ionicons name="checkmark-circle" size={Math.round(14 * textScale)} color={colors.primary} />
-                        )}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            )}
-
-            {/* Timezone Mode Toggle */}
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 20 }]}>
-              BROADCAST TIMEZONE (EPISODES & COUNTDOWNS)
-            </Text>
-            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-              Adjusts episode broadcast dates and today/tomorrow thresholds to your local clock.
-            </Text>
-            <View style={[styles.modeSegmentContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <Pressable
-                style={[
-                  styles.modeSegmentBtn,
-                  dynTypography.modeSegmentBtn,
-                  timezoneMode === 'auto' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
-                ]}
-                onPress={() => {
-                  triggerHaptic('selection');
-                  void setTimezoneMode('auto');
-                }}>
-                <Ionicons
-                  name="time-outline"
-                  size={Math.round(15 * buttonScale)}
-                  color={timezoneMode === 'auto' ? '#ffffff' : colors.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.modeSegmentText,
-                    dynTypography.modeSegmentText,
-                    { color: timezoneMode === 'auto' ? '#ffffff' : colors.textSecondary },
-                  ]}>
-                  Auto (System)
-                </Text>
-              </Pressable>
-
-              <Pressable
-                style={[
-                  styles.modeSegmentBtn,
-                  dynTypography.modeSegmentBtn,
-                  timezoneMode === 'manual' && [styles.modeSegmentBtnActive, { backgroundColor: colors.primary }],
-                ]}
-                onPress={() => {
-                  triggerHaptic('selection');
-                  void setTimezoneMode('manual');
-                }}>
-                <Ionicons
-                  name="options-outline"
-                  size={Math.round(15 * buttonScale)}
-                  color={timezoneMode === 'manual' ? '#ffffff' : colors.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.modeSegmentText,
-                    dynTypography.modeSegmentText,
-                    { color: timezoneMode === 'manual' ? '#ffffff' : colors.textSecondary },
-                  ]}>
-                  Manual Selection
-                </Text>
-              </Pressable>
-            </View>
-
-            {/* Timezones Selector */}
-            {timezoneMode === 'manual' && (
-              <View style={{ marginTop: 12 }}>
-                <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-                  Active Timezone: <Text style={{ color: colors.primary, fontWeight: '700' }}>{selectedTimezone}</Text>
-                </Text>
-                <View style={{ gap: 6 }}>
-                  {POPULAR_TIMEZONES.map((tz) => {
-                    const isSelected = selectedTimezone === tz.id;
-                    return (
-                      <Pressable
-                        key={tz.id}
-                        style={[
-                          styles.tzRow,
-                          {
-                            backgroundColor: isSelected ? colors.primaryBg : colors.inputBg,
-                            borderColor: isSelected ? colors.primary : colors.cardBorder,
-                          },
-                        ]}
-                        onPress={() => {
-                          triggerHaptic('selection');
-                          void setSelectedTimezone(tz.id);
-                        }}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.tzLabel, { color: isSelected ? colors.primary : colors.text, fontSize: 13 * textScale }]}>
-                            {tz.label}
-                          </Text>
-                          <Text style={[styles.tzId, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-                            {tz.id}
-                          </Text>
-                        </View>
-                        <View
-                          style={[
-                            styles.radioCircle,
-                            {
-                              borderColor: isSelected ? colors.primary : colors.cardBorder,
-                              backgroundColor: isSelected ? colors.primary : 'transparent',
-                            },
-                          ]}>
-                          {isSelected && <Ionicons name="checkmark" size={12} color="#ffffff" />}
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            )}
-          </View>
-        )}
-      </View>
-
-      {/* ============================================================== */}
-      {/* 6. DEVICE NOTIFICATIONS & REMINDERS SECTION */}
+      {/* 5. ALERTS SECTION */}
       {/* ============================================================== */}
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <Pressable
@@ -2392,11 +2432,11 @@ export default function SettingsScreen() {
           <View style={styles.accordionLeft}>
             <Ionicons name="notifications-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
             <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Device Notifications & Alerts</Text>
+              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Alerts</Text>
               <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
                 {deviceNotificationsEnabled
-                  ? `Active • ${scheduledNotificationsCount} ${scheduledNotificationsCount === 1 ? 'alert' : 'alerts'} scheduled`
-                  : 'Disabled'}
+                  ? `Active • ${scheduledNotificationsCount} scheduled`
+                  : 'Off'}
               </Text>
             </View>
           </View>
@@ -2410,15 +2450,15 @@ export default function SettingsScreen() {
         {expandedSections.notifications && (
           <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
             <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Receive local device alerts on release days for unreleased movies and broadcast air days for upcoming TV episodes in your watchlist.
+              Get local device alerts when tracked movies premiere or new TV episodes air.
             </Text>
 
             {/* Master Toggle */}
             <View style={styles.toggleRow}>
               <View style={styles.toggleTextContainer}>
-                <Text style={[styles.toggleLabel, { color: colors.text, fontSize: 13.5 * textScale }]}>Device Release Alerts</Text>
+                <Text style={[styles.toggleLabel, { color: colors.text, fontSize: 13.5 * textScale }]}>Release Alerts</Text>
                 <Text style={[styles.toggleDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-                  Schedule automatic offline notifications on your device when tracked titles premiere or air.
+                  Automatically schedule release alerts on this device.
                 </Text>
               </View>
               <StatusColorSwitch
@@ -2437,10 +2477,10 @@ export default function SettingsScreen() {
               <>
                 {/* Per-Status Alert Switches */}
                 <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 14 }]}>
-                  ALERTS BY WATCH STATUS
+                  ALERTS BY STATUS
                 </Text>
                 <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-                  Choose which watchlist statuses automatically schedule release alerts. Editing an alert on an individual show or movie stays independent of these global switches.
+                  Choose which list statuses schedule alerts automatically. Custom per-title alerts stay separate.
                 </Text>
 
                 <View
@@ -2570,17 +2610,17 @@ export default function SettingsScreen() {
                         });
                       }}>
                       <Ionicons name="sync-outline" size={Math.round(13 * buttonScale)} color={colors.primary} />
-                      <Text style={[styles.refreshRemindersBtnText, dynTypography.smallActionBtnText, { color: colors.primary }]}>Sync</Text>
+                      <Text style={[styles.refreshRemindersBtnText, dynTypography.smallActionBtnText, { color: colors.primary }]}>Refresh</Text>
                     </Pressable>
                   </View>
                   <Text style={[styles.notifSummaryDesc, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-                    Alerts are configured individually per title or episode. Tap any upcoming media in details or an unreleased episode in its detail modal to set or manage its alert timing.
+                    Set individual alerts on any upcoming movie or episode from its details sheet.
                   </Text>
                 </View>
 
                 {/* Default Alert Timing Strategy */}
                 <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 16 }]}>
-                  DEFAULT ALERT STRATEGY
+                  DEFAULT TIMING
                 </Text>
                 <Pressable
                   style={[styles.dropdownTrigger, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
@@ -2601,7 +2641,7 @@ export default function SettingsScreen() {
 
                 {/* Test Notification Button */}
                 <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 16 }]}>
-                  VERIFICATION & TESTING
+                  TEST ALERTS
                 </Text>
                 <Pressable
                   style={[
@@ -2617,13 +2657,13 @@ export default function SettingsScreen() {
                     <>
                       <Ionicons name="paper-plane-outline" size={Math.round(16 * buttonScale)} color={colors.primary} />
                       <Text style={[styles.testNotifBtnText, dynTypography.presetBtnText, { color: colors.primary }]}>
-                        Send Test Notification (10s Delay)
+                        Send Test Alert (10s Delay)
                       </Text>
                     </>
                   )}
                 </Pressable>
                 <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textMuted, marginTop: 6 }]}>
-                  Schedules a test alert 10 seconds from now. Tap this button and immediately lock your phone or switch to another app to verify background delivery, lock screen banners, and sound while BingeLog is closed.
+                  Sends a test alert in 10 seconds so you can lock your screen or leave the app to verify delivery.
                 </Text>
               </>
             )}
@@ -2631,19 +2671,300 @@ export default function SettingsScreen() {
         )}
       </View>
 
+      {/* 6. DATA MANAGEMENT SECTION */}
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <Pressable
+          style={styles.accordionHeader}
+          onPress={() => toggleSection('storage')}>
+          <View style={styles.accordionLeft}>
+            <Ionicons name="folder-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
+            <View style={styles.accordionTextGroup}>
+              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Data Management</Text>
+              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
+                {storageMetrics ? `${formatBytes(storageMetrics.totalAppStorageBytes)} • ${trackedItems.length} items` : `${trackedItems.length} items`}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.accordionRight}>
+            <Pressable
+              style={[styles.refreshStorageBtn, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
+              onPress={(e) => {
+                e.stopPropagation();
+                void loadStorageMetrics();
+              }}
+              disabled={isLoadingStorageMetrics}>
+              {isLoadingStorageMetrics ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Ionicons name="refresh-outline" size={Math.round(16 * buttonScale)} color={colors.primary} />
+              )}
+            </Pressable>
+            <Ionicons
+              name={expandedSections.storage ? 'chevron-up' : 'chevron-down'}
+              size={Math.round(18 * headerScale)}
+              color={colors.textSecondary}
+            />
+          </View>
+        </Pressable>
+
+        {expandedSections.storage && (
+          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
+              Check app storage usage, sync with another device, manage backups, or clear cached images.
+            </Text>
+
+            {/* Device Internal Storage Gauge */}
+            <View style={[styles.deviceStorageBox, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              <View style={styles.deviceStorageHeader}>
+                <View style={styles.deviceStorageLabelRow}>
+                  <Ionicons name="phone-portrait-outline" size={Math.round(16 * textScale)} color={colors.primary} />
+                  <Text style={[styles.deviceStorageTitle, { color: colors.text, fontSize: 13 * textScale }]}>Internal Storage</Text>
+                </View>
+                <Text style={[styles.deviceStoragePercent, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  {storageMetrics?.deviceTotalBytes ? `${storageMetrics.deviceUsedPercent}% used` : 'Calculating...'}
+                </Text>
+              </View>
+
+              {/* Progress Bar */}
+              <View style={[styles.storageBarTrack, { backgroundColor: colors.cardBorder }]}>
+                <View
+                  style={[
+                    styles.storageBarFill,
+                    {
+                      backgroundColor: colors.primary,
+                      width: `${Math.min(100, Math.max(2, storageMetrics?.deviceUsedPercent || 0))}%`,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.deviceStorageFooter}>
+                <Text style={[styles.deviceStorageFootText, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
+                  {storageMetrics?.deviceTotalBytes
+                    ? `${formatBytes(storageMetrics.deviceUsedBytes)} used of ${formatBytes(storageMetrics.deviceTotalBytes)}`
+                    : 'Reading device storage...'}
+                </Text>
+                <Text style={[styles.deviceStorageFootText, { color: colors.primary, fontWeight: '700', fontSize: 11 * textScale }]}>
+                  {storageMetrics?.deviceFreeBytes
+                    ? `${formatBytes(storageMetrics.deviceFreeBytes)} free`
+                    : ''}
+                </Text>
+              </View>
+            </View>
+
+            {/* BingeLog Data Breakdown */}
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 14 }]}>
+              BINGELOG STORAGE BREAKDOWN
+            </Text>
+
+            <View style={[styles.breakdownContainer, { borderColor: colors.cardBorder }]}>
+              {/* Saved Media Library */}
+              <View style={[styles.breakdownRow, { borderBottomColor: colors.cardBorder }]}>
+                <View style={styles.breakdownIconWrap}>
+                  <Ionicons name="film-outline" size={Math.round(18 * textScale)} color={colors.primary} />
+                </View>
+                <View style={styles.breakdownTextWrap}>
+                  <Text style={[styles.breakdownTitle, { color: colors.text, fontSize: 13 * textScale }]}>Tracked Library</Text>
+                  <Text style={[styles.breakdownSubtitle, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
+                    {trackedItems.length} {trackedItems.length === 1 ? 'item' : 'items'} saved with watch progress
+                  </Text>
+                </View>
+                <Text style={[styles.breakdownSize, { color: colors.text, fontSize: 12 * textScale }]}>
+                  {formatBytes(storageMetrics?.librarySizeBytes || 0)}
+                </Text>
+              </View>
+
+              {/* Preferences & Config */}
+              <View style={[styles.breakdownRow, { borderBottomColor: colors.cardBorder }]}>
+                <View style={styles.breakdownIconWrap}>
+                  <Ionicons name="options-outline" size={Math.round(18 * textScale)} color={colors.primary} />
+                </View>
+                <View style={styles.breakdownTextWrap}>
+                  <Text style={[styles.breakdownTitle, { color: colors.text, fontSize: 13 * textScale }]}>Settings & Themes</Text>
+                  <Text style={[styles.breakdownSubtitle, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
+                    Appearance, sizes, and app preferences
+                  </Text>
+                </View>
+                <Text style={[styles.breakdownSize, { color: colors.text, fontSize: 12 * textScale }]}>
+                  {formatBytes(storageMetrics?.configSizeBytes || 0)}
+                </Text>
+              </View>
+
+              {/* Image Cache */}
+              <View style={styles.breakdownRow}>
+                <View style={styles.breakdownIconWrap}>
+                  <Ionicons name="image-outline" size={Math.round(18 * textScale)} color={colors.primary} />
+                </View>
+                <View style={styles.breakdownTextWrap}>
+                  <Text style={[styles.breakdownTitle, { color: colors.text, fontSize: 13 * textScale }]}>Image Cache</Text>
+                  <Text style={[styles.breakdownSubtitle, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
+                    Downloaded posters, backdrops, actor photos
+                  </Text>
+                </View>
+                <Text style={[styles.breakdownSize, { color: colors.text, fontSize: 12 * textScale }]}>
+                  {formatBytes(storageMetrics?.imageCacheSizeBytes || 0)}
+                </Text>
+              </View>
+            </View>
+
+            {/* Clear Image Cache Button */}
+            <Pressable
+              style={[
+                styles.clearCacheBtn,
+                dynTypography.presetBtn,
+                { backgroundColor: colors.inputBg, borderColor: colors.cardBorder },
+                isClearingCache && styles.btnDisabled,
+              ]}
+              onPress={handleClearImageCache}
+              disabled={isClearingCache}>
+              {isClearingCache ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Ionicons name="brush-outline" size={Math.round(16 * buttonScale)} color={colors.primary} />
+              )}
+              <Text style={[styles.clearCacheBtnText, dynTypography.presetBtnText, { color: colors.primary }]}>
+                Clear Image Cache
+              </Text>
+            </Pressable>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
+
+            {/* Device-to-Device Sync */}
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              DEVICE SYNC
+            </Text>
+            <Text style={[styles.backupDesc, dynTypography.cardDescription, { color: colors.textSecondary }]}>
+              Sync your library directly with another device using a 6-digit code or QR code.
+            </Text>
+
+            <Pressable
+              style={[styles.syncDeviceBtn, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}
+              onPress={() => {
+                triggerHaptic('selection');
+                setShowSyncModal(true);
+              }}>
+              <Ionicons name="sync-circle" size={Math.round(24 * buttonScale)} color={colors.primary} />
+              <View style={styles.syncDeviceBtnTextWrap}>
+                <Text style={[styles.syncDeviceBtnTitle, { color: colors.primary, fontSize: 14 * textScale }]}>Sync with Nearby Device</Text>
+                <Text style={[styles.syncDeviceBtnSub, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
+                  Instant 6-digit relay • Offline camera QR
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={Math.round(16 * textScale)} color={colors.primary} />
+            </Pressable>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
+
+            {/* Backup & Restore Section */}
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              BACKUPS
+            </Text>
+            <Text style={[styles.backupDesc, dynTypography.cardDescription, { color: colors.textSecondary }]}>
+              Export your list, ratings, and progress to a file, or restore from a saved backup.
+            </Text>
+
+            {autoBackupInfo?.latestExists && (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  marginBottom: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  borderRadius: 8,
+                  backgroundColor: colors.inputBg,
+                  borderWidth: 1,
+                  borderColor: colors.cardBorder,
+                }}>
+                <Ionicons name="shield-checkmark-outline" size={Math.round(14 * textScale)} color="#10b981" />
+                <Text
+                  style={{
+                    flex: 1,
+                    color: colors.textSecondary,
+                    fontSize: Math.round(11 * textScale),
+                    includeFontPadding: false,
+                  }}
+                  numberOfLines={1}>
+                  Auto-Backup active: {autoBackupInfo.latestItemCount} items
+                  {autoBackupInfo.latestSavedAt
+                    ? ` • ${formatDate(autoBackupInfo.latestSavedAt, dateFormat)} ${formatTimeWithSeconds(autoBackupInfo.latestSavedAt, timeFormat)}`
+                    : ''}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.backupButtonsRow}>
+              <Pressable
+                style={[
+                  styles.backupBtn,
+                  dynTypography.presetBtn,
+                  { backgroundColor: colors.primaryBg, borderColor: colors.primary },
+                  (isExporting || trackedItems.length === 0) && styles.btnDisabled,
+                ]}
+                onPress={handleExportBackup}
+                disabled={isExporting || trackedItems.length === 0}>
+                {isExporting ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Ionicons name="save-outline" size={Math.round(16 * buttonScale)} color={colors.primary} />
+                )}
+                <Text style={[styles.backupBtnText, dynTypography.presetBtnText, { color: colors.primary }]}>Save Backup</Text>
+              </Pressable>
+
+              <Pressable
+                style={[
+                  styles.backupBtn,
+                  dynTypography.presetBtn,
+                  { backgroundColor: colors.inputBg, borderColor: colors.cardBorder },
+                  (isImporting || isRestoringAutoBackup) && styles.btnDisabled,
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  setShowRestoreModal(true);
+                }}
+                disabled={isImporting || isRestoringAutoBackup}>
+                {isImporting || isRestoringAutoBackup ? (
+                  <ActivityIndicator size="small" color={colors.text} />
+                ) : (
+                  <Ionicons name="refresh-outline" size={Math.round(16 * buttonScale)} color={colors.text} />
+                )}
+                <Text style={[styles.backupBtnText, dynTypography.presetBtnText, { color: colors.text }]}>Restore Backup</Text>
+              </Pressable>
+            </View>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
+
+            {/* Danger Zone: Clear All Tracked Data */}
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: '#ef4444' }]}>DANGER ZONE</Text>
+            <Pressable
+              style={[
+                styles.clearBtn,
+                dynTypography.presetBtn,
+                trackedItems.length === 0 && styles.btnDisabled,
+              ]}
+              onPress={handleClearAllData}
+              disabled={trackedItems.length === 0}>
+              <Ionicons name="trash-outline" size={Math.round(16 * buttonScale)} color="#ef4444" />
+              <Text style={[styles.clearBtnText, dynTypography.presetBtnText]}>Clear All Tracked Data</Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+
       {/* ============================================================== */}
-      {/* 7. TMDB API KEY SECTION */}
+      {/* 7. API SETTINGS SECTION */}
       {/* ============================================================== */}
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <Pressable
           style={styles.accordionHeader}
           onPress={() => toggleSection('api')}>
           <View style={styles.accordionLeft}>
-            <Ionicons name="key" size={Math.round(20 * headerScale)} color={colors.primary} />
+            <Ionicons name="key-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
             <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>TMDB API Configuration</Text>
+              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>API Settings</Text>
               <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                Status: {apiKey ? 'Configured & Active' : 'API Key Missing'}
+                {apiKey ? 'Key Saved' : 'Not Configured'}
               </Text>
             </View>
           </View>
@@ -2657,7 +2978,7 @@ export default function SettingsScreen() {
         {expandedSections.api && (
           <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
             <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Enter your TMDB API Key (v3) or API Read Access Token (v4). It is saved locally on your device and never shared.
+              Enter your TMDB API key or Read Access Token. Stored only on this device.
             </Text>
 
             <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
@@ -2776,358 +3097,7 @@ export default function SettingsScreen() {
       </View>
 
       {/* ============================================================== */}
-      {/* MEDIA INSIGHTS DASHBOARD SECTION */}
-      {/* ============================================================== */}
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <Pressable
-          style={styles.accordionHeader}
-          onPress={() => toggleSection('insights')}>
-          <View style={styles.accordionLeft}>
-            <Ionicons name="stats-chart-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
-            <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Media Insights Dashboard</Text>
-              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                {activeInsightsCount} of {INSIGHT_WIDGET_CATALOG.length} modules active
-              </Text>
-            </View>
-          </View>
-          <Ionicons
-            name={expandedSections.insights ? 'chevron-up' : 'chevron-down'}
-            size={Math.round(18 * headerScale)}
-            color={colors.textSecondary}
-          />
-        </Pressable>
-
-        {expandedSections.insights && (
-          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
-            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Customize the statistics, deep analytics, and taste profiles rendered on your Media Insights screen. Rearrange module order, toggle visibility, and adjust card widths.
-            </Text>
-
-            <View style={{ marginTop: 12, flexDirection: 'row', gap: 10 }}>
-              <Pressable
-                style={[
-                  styles.backupBtn,
-                  dynTypography.presetBtn,
-                  { flex: 1, backgroundColor: colors.primaryBg, borderColor: colors.primary, paddingHorizontal: 10 },
-                ]}
-                onPress={() => {
-                  triggerHaptic('selection');
-                  setShowInsightsCustomizer(true);
-                }}>
-                <Ionicons name="options-outline" size={Math.round(16 * buttonScale)} color={colors.primary} />
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
-                  style={[styles.backupBtnText, dynTypography.presetBtnText, { color: colors.primary, flexShrink: 1 }]}>
-                  Customize Insights
-                </Text>
-              </Pressable>
-
-              <Pressable
-                style={[
-                  styles.backupBtn,
-                  dynTypography.presetBtn,
-                  { flex: 0, minWidth: 90, backgroundColor: colors.inputBg, borderColor: colors.cardBorder, paddingHorizontal: 16 },
-                ]}
-                onPress={() => {
-                  triggerHaptic('selection');
-                  void resetInsightsLayout();
-                }}>
-                <Ionicons name="refresh-outline" size={Math.round(16 * buttonScale)} color={colors.textSecondary} />
-                <Text style={[styles.backupBtnText, dynTypography.presetBtnText, { color: colors.textSecondary }]}>
-                  Reset
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        )}
-      </View>
-
-      {/* Storage & Data Section */}
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <Pressable
-          style={styles.accordionHeader}
-          onPress={() => toggleSection('storage')}>
-          <View style={styles.accordionLeft}>
-            <Ionicons name="server" size={Math.round(20 * headerScale)} color={colors.primary} />
-            <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>Storage & Data Management</Text>
-              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
-                {storageMetrics ? `${formatBytes(storageMetrics.totalAppStorageBytes)} • ${trackedItems.length} items` : `${trackedItems.length} items`}
-              </Text>
-            </View>
-          </View>
-          <View style={styles.accordionRight}>
-            <Pressable
-              style={[styles.refreshStorageBtn, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
-              onPress={(e) => {
-                e.stopPropagation();
-                void loadStorageMetrics();
-              }}
-              disabled={isLoadingStorageMetrics}>
-              {isLoadingStorageMetrics ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Ionicons name="refresh-outline" size={Math.round(16 * buttonScale)} color={colors.primary} />
-              )}
-            </Pressable>
-            <Ionicons
-              name={expandedSections.storage ? 'chevron-up' : 'chevron-down'}
-              size={Math.round(18 * headerScale)}
-              color={colors.textSecondary}
-            />
-          </View>
-        </Pressable>
-
-        {expandedSections.storage && (
-          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
-            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Inspect internal device capacity, local tracking database usage, and cached media assets.
-            </Text>
-
-            {/* Device Internal Storage Gauge */}
-            <View style={[styles.deviceStorageBox, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <View style={styles.deviceStorageHeader}>
-                <View style={styles.deviceStorageLabelRow}>
-                  <Ionicons name="phone-portrait-outline" size={Math.round(16 * textScale)} color={colors.primary} />
-                  <Text style={[styles.deviceStorageTitle, { color: colors.text, fontSize: 13 * textScale }]}>Internal Storage</Text>
-                </View>
-                <Text style={[styles.deviceStoragePercent, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
-                  {storageMetrics?.deviceTotalBytes ? `${storageMetrics.deviceUsedPercent}% used` : 'Calculating...'}
-                </Text>
-              </View>
-
-              {/* Progress Bar */}
-              <View style={[styles.storageBarTrack, { backgroundColor: colors.cardBorder }]}>
-                <View
-                  style={[
-                    styles.storageBarFill,
-                    {
-                      backgroundColor: colors.primary,
-                      width: `${Math.min(100, Math.max(2, storageMetrics?.deviceUsedPercent || 0))}%`,
-                    },
-                  ]}
-                />
-              </View>
-
-              <View style={styles.deviceStorageFooter}>
-                <Text style={[styles.deviceStorageFootText, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-                  {storageMetrics?.deviceTotalBytes
-                    ? `${formatBytes(storageMetrics.deviceUsedBytes)} used of ${formatBytes(storageMetrics.deviceTotalBytes)}`
-                    : 'Reading device storage...'}
-                </Text>
-                <Text style={[styles.deviceStorageFootText, { color: colors.primary, fontWeight: '700', fontSize: 11 * textScale }]}>
-                  {storageMetrics?.deviceFreeBytes
-                    ? `${formatBytes(storageMetrics.deviceFreeBytes)} free`
-                    : ''}
-                </Text>
-              </View>
-            </View>
-
-            {/* BingeLog Data Breakdown */}
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary, marginTop: 14 }]}>
-              BINGELOG STORAGE BREAKDOWN
-            </Text>
-
-            <View style={[styles.breakdownContainer, { borderColor: colors.cardBorder }]}>
-              {/* Saved Media Library */}
-              <View style={[styles.breakdownRow, { borderBottomColor: colors.cardBorder }]}>
-                <View style={styles.breakdownIconWrap}>
-                  <Ionicons name="film-outline" size={Math.round(18 * textScale)} color={colors.primary} />
-                </View>
-                <View style={styles.breakdownTextWrap}>
-                  <Text style={[styles.breakdownTitle, { color: colors.text, fontSize: 13 * textScale }]}>Tracked Library</Text>
-                  <Text style={[styles.breakdownSubtitle, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-                    {trackedItems.length} {trackedItems.length === 1 ? 'item' : 'items'} saved with watch progress
-                  </Text>
-                </View>
-                <Text style={[styles.breakdownSize, { color: colors.text, fontSize: 12 * textScale }]}>
-                  {formatBytes(storageMetrics?.librarySizeBytes || 0)}
-                </Text>
-              </View>
-
-              {/* Preferences & Config */}
-              <View style={[styles.breakdownRow, { borderBottomColor: colors.cardBorder }]}>
-                <View style={styles.breakdownIconWrap}>
-                  <Ionicons name="options-outline" size={Math.round(18 * textScale)} color={colors.primary} />
-                </View>
-                <View style={styles.breakdownTextWrap}>
-                  <Text style={[styles.breakdownTitle, { color: colors.text, fontSize: 13 * textScale }]}>Settings & Themes</Text>
-                  <Text style={[styles.breakdownSubtitle, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-                    UI scales, display toggles, custom theme
-                  </Text>
-                </View>
-                <Text style={[styles.breakdownSize, { color: colors.text, fontSize: 12 * textScale }]}>
-                  {formatBytes(storageMetrics?.configSizeBytes || 0)}
-                </Text>
-              </View>
-
-              {/* Image & Poster Cache */}
-              <View style={styles.breakdownRow}>
-                <View style={styles.breakdownIconWrap}>
-                  <Ionicons name="image-outline" size={Math.round(18 * textScale)} color={colors.primary} />
-                </View>
-                <View style={styles.breakdownTextWrap}>
-                  <Text style={[styles.breakdownTitle, { color: colors.text, fontSize: 13 * textScale }]}>Image & Poster Cache</Text>
-                  <Text style={[styles.breakdownSubtitle, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-                    Downloaded posters, backdrops, actor photos
-                  </Text>
-                </View>
-                <Text style={[styles.breakdownSize, { color: colors.text, fontSize: 12 * textScale }]}>
-                  {formatBytes(storageMetrics?.imageCacheSizeBytes || 0)}
-                </Text>
-              </View>
-            </View>
-
-            {/* Clear Image Cache Button */}
-            <Pressable
-              style={[
-                styles.clearCacheBtn,
-                dynTypography.presetBtn,
-                { backgroundColor: colors.inputBg, borderColor: colors.cardBorder },
-                isClearingCache && styles.btnDisabled,
-              ]}
-              onPress={handleClearImageCache}
-              disabled={isClearingCache}>
-              {isClearingCache ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Ionicons name="brush-outline" size={Math.round(16 * buttonScale)} color={colors.primary} />
-              )}
-              <Text style={[styles.clearCacheBtnText, dynTypography.presetBtnText, { color: colors.primary }]}>
-                Clear Image Cache
-              </Text>
-            </Pressable>
-
-            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
-
-            {/* Device-to-Device Sync */}
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
-              DEVICE SYNC & TRANSFER
-            </Text>
-            <Text style={[styles.backupDesc, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Sync your watchlist directly with another device using a 6-digit code or QR code.
-            </Text>
-
-            <Pressable
-              style={[styles.syncDeviceBtn, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}
-              onPress={() => {
-                triggerHaptic('selection');
-                setShowSyncModal(true);
-              }}>
-              <Ionicons name="sync-circle" size={Math.round(24 * buttonScale)} color={colors.primary} />
-              <View style={styles.syncDeviceBtnTextWrap}>
-                <Text style={[styles.syncDeviceBtnTitle, { color: colors.primary, fontSize: 14 * textScale }]}>Sync with Nearby Device</Text>
-                <Text style={[styles.syncDeviceBtnSub, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-                  Instant 6-digit relay • Offline camera QR
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={Math.round(16 * textScale)} color={colors.primary} />
-            </Pressable>
-
-            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
-
-            {/* Backup & Restore Section */}
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
-              BACKUP & RESTORE
-            </Text>
-            <Text style={[styles.backupDesc, dynTypography.cardDescription, { color: colors.textSecondary }]}>
-              Save your watchlist, ratings, reviews, and progress to a JSON file in your device Files app, or restore from a backup file or local auto-backup.
-            </Text>
-
-            {autoBackupInfo?.latestExists && (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 6,
-                  marginBottom: 10,
-                  paddingHorizontal: 10,
-                  paddingVertical: 7,
-                  borderRadius: 8,
-                  backgroundColor: colors.inputBg,
-                  borderWidth: 1,
-                  borderColor: colors.cardBorder,
-                }}>
-                <Ionicons name="shield-checkmark-outline" size={Math.round(14 * textScale)} color="#10b981" />
-                <Text
-                  style={{
-                    flex: 1,
-                    color: colors.textSecondary,
-                    fontSize: Math.round(11 * textScale),
-                    includeFontPadding: false,
-                  }}
-                  numberOfLines={1}>
-                  Auto-Backup active: {autoBackupInfo.latestItemCount} items
-                  {autoBackupInfo.latestSavedAt
-                    ? ` • ${formatDate(autoBackupInfo.latestSavedAt, dateFormat)} ${formatTimeWithSeconds(autoBackupInfo.latestSavedAt, timeFormat)}`
-                    : ''}
-                </Text>
-              </View>
-            )}
-
-            <View style={styles.backupButtonsRow}>
-              <Pressable
-                style={[
-                  styles.backupBtn,
-                  dynTypography.presetBtn,
-                  { backgroundColor: colors.primaryBg, borderColor: colors.primary },
-                  (isExporting || trackedItems.length === 0) && styles.btnDisabled,
-                ]}
-                onPress={handleExportBackup}
-                disabled={isExporting || trackedItems.length === 0}>
-                {isExporting ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
-                ) : (
-                  <Ionicons name="save-outline" size={Math.round(16 * buttonScale)} color={colors.primary} />
-                )}
-                <Text style={[styles.backupBtnText, dynTypography.presetBtnText, { color: colors.primary }]}>Save Backup</Text>
-              </Pressable>
-
-              <Pressable
-                style={[
-                  styles.backupBtn,
-                  dynTypography.presetBtn,
-                  { backgroundColor: colors.inputBg, borderColor: colors.cardBorder },
-                  (isImporting || isRestoringAutoBackup) && styles.btnDisabled,
-                ]}
-                onPress={() => {
-                  triggerHaptic('selection');
-                  setShowRestoreModal(true);
-                }}
-                disabled={isImporting || isRestoringAutoBackup}>
-                {isImporting || isRestoringAutoBackup ? (
-                  <ActivityIndicator size="small" color={colors.text} />
-                ) : (
-                  <Ionicons name="refresh-outline" size={Math.round(16 * buttonScale)} color={colors.text} />
-                )}
-                <Text style={[styles.backupBtnText, dynTypography.presetBtnText, { color: colors.text }]}>Restore Backup</Text>
-              </Pressable>
-            </View>
-
-            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
-
-            {/* Danger Zone: Clear All Tracked Data */}
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: '#ef4444' }]}>DANGER ZONE</Text>
-            <Pressable
-              style={[
-                styles.clearBtn,
-                dynTypography.presetBtn,
-                trackedItems.length === 0 && styles.btnDisabled,
-              ]}
-              onPress={handleClearAllData}
-              disabled={trackedItems.length === 0}>
-              <Ionicons name="trash-outline" size={Math.round(16 * buttonScale)} color="#ef4444" />
-              <Text style={[styles.clearBtnText, dynTypography.presetBtnText]}>Clear All Tracked Data</Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
-
-      {/* ============================================================== */}
-      {/* 8. ABOUT & LEGAL ATTRIBUTIONS SECTION */}
+      {/* 8. ABOUT SECTION */}
       {/* ============================================================== */}
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <Pressable
@@ -3135,7 +3105,7 @@ export default function SettingsScreen() {
           onPress={() => toggleSection('about')}>
           <View style={styles.accordionLeft}>
             <View style={{ position: 'relative' }}>
-              <Ionicons name="information-circle-outline" size={20} color={colors.primary} />
+              <Ionicons name="information-circle-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
               {updateAvailable && (
                 <View
                   style={[
@@ -3146,7 +3116,7 @@ export default function SettingsScreen() {
               )}
             </View>
             <View style={styles.accordionTextGroup}>
-              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>About & Disclaimers</Text>
+              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>About</Text>
               <Text
                 style={[
                   styles.accordionSubtitle,
@@ -3154,14 +3124,14 @@ export default function SettingsScreen() {
                   { color: updateAvailable ? '#ef4444' : colors.textSecondary },
                 ]}>
                 {updateAvailable && availableUpdate
-                  ? `Version ${currentAppVersion} • Update v${availableUpdate.version} available`
-                  : `Version ${currentAppVersion} • TMDB & MIT License`}
+                  ? `Version ${currentAppVersion} • Update v${availableUpdate.version} ready`
+                  : `Version ${currentAppVersion} • Open Source`}
               </Text>
             </View>
           </View>
           <Ionicons
             name={expandedSections.about ? 'chevron-up' : 'chevron-down'}
-            size={18}
+            size={Math.round(18 * headerScale)}
             color={colors.textSecondary}
           />
         </Pressable>
@@ -3174,7 +3144,7 @@ export default function SettingsScreen() {
             </View>
 
             <Text selectable style={[styles.infoSub, { color: colors.textSecondary }]}>
-              Independent media tracker for Movies & TV Shows.
+              Media tracker for Movies and TV Shows.
             </Text>
 
             <Text selectable style={[styles.infoAiCredit, { color: colors.textSecondary }]}>
@@ -3383,7 +3353,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 72 • Expo SDK 57
+              Version {currentAppVersion} • Build 73 • Expo SDK 57
             </Text>
           </View>
         )}
@@ -3415,12 +3385,6 @@ export default function SettingsScreen() {
             },
           });
         }}
-      />
-
-      {/* Media Insights Customizer Modal */}
-      <CustomizeInsightsModal
-        visible={showInsightsCustomizer}
-        onClose={() => setShowInsightsCustomizer(false)}
       />
 
       {/* Global Strategy Selection Modal */}
@@ -4040,16 +4004,21 @@ const styles = StyleSheet.create({
   },
   sliderInfo: {
     flex: 1,
+    flexShrink: 1,
     marginRight: 12,
   },
   sliderTitle: {
     fontSize: 13,
     fontWeight: '600',
   },
+  sliderDesc: {
+    fontSize: 11,
+    marginTop: 2,
+  },
   sliderValueText: {
     fontSize: 11,
     fontWeight: '700',
-    marginTop: 2,
+    marginTop: 3,
   },
   stepperBox: {
     flexDirection: 'row',

@@ -19,6 +19,7 @@ import {
 import { TMDBService } from '@/services/tmdb';
 import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
+import { getModalPaddingScale, getRatingScale } from '@/utils/sizing';
 import {
   formatDateDisplay,
   formatDateInput,
@@ -92,6 +93,8 @@ function SeasonDetailContent({
     triggerHaptic,
   } = useMedia();
   const { colors } = useAppTheme();
+  const modalPaddingScale = getModalPaddingScale(sizingConfig?.modalPaddingSize);
+  const ratingScale = getRatingScale(sizingConfig?.ratingSize);
 
   const [isLoading, setIsLoading] = useState(Boolean(apiKey));
   const [details, setDetails] = useState<{
@@ -169,7 +172,12 @@ function SeasonDetailContent({
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { padding: Math.round(16 * modalPaddingScale) },
+        ]}
+        showsVerticalScrollIndicator={false}>
         {/* Season Poster Preview */}
         {showSeasonEpisodeImages && posterUrl ? (
           <View style={styles.posterContainer}>
@@ -232,13 +240,13 @@ function SeasonDetailContent({
                 }}>
                 <Ionicons
                   name={userRating > 0 ? 'star' : 'star-outline'}
-                  size={15}
+                  size={Math.round(15 * ratingScale)}
                   color={userRating > 0 ? '#fbbf24' : colors.textSecondary}
                 />
                 <Text
                   style={[
                     styles.ratingToggleText,
-                    { color: userRating > 0 ? '#fbbf24' : colors.text },
+                    { color: userRating > 0 ? '#fbbf24' : colors.text, fontSize: Math.round(13 * ratingScale) },
                   ]}>
                   {userRating > 0 ? `${userRating}/10` : 'Rate'}
                 </Text>
@@ -511,8 +519,8 @@ function SeasonDetailContent({
 
                   {epRating > 0 ? (
                     <View style={styles.episodeRatingBadge}>
-                      <Ionicons name="star" size={10} color="#fbbf24" />
-                      <Text style={styles.episodeRatingBadgeText}>{epRating}</Text>
+                      <Ionicons name="star" size={Math.max(8, Math.round(10 * ratingScale))} color="#fbbf24" />
+                      <Text style={[styles.episodeRatingBadgeText, { fontSize: Math.max(9, Math.round(11 * ratingScale)) }]}>{epRating}</Text>
                     </View>
                   ) : null}
 

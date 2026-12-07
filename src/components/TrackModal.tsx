@@ -47,6 +47,8 @@ import {
   getButtonScale,
   getPosterScale,
   getProviderScale,
+  getRatingScale,
+  getModalPaddingScale,
 } from '@/utils/sizing';
 import { computeCompleteShowRating } from '@/utils/ratings';
 import {
@@ -520,6 +522,8 @@ function TrackModalFormContent({
   const watchedEpisodesCount = regularEpisodesCount;
 
   // Responsive UI Scales derived from sizingConfig
+  const ratingScale = getRatingScale(sizingConfig?.ratingSize);
+  const modalPaddingScale = getModalPaddingScale(sizingConfig?.modalPaddingSize);
   const synopsisFontSize =
     sizingConfig.textSize === 'small'
       ? 11
@@ -3575,8 +3579,8 @@ function TrackModalFormContent({
                                   <View style={styles.episodeRight}>
                                     {(episodeRatings[epKey] || 0) > 0 && (
                                       <View style={styles.epRowRatingBadge}>
-                                        <Ionicons name="star" size={10} color="#fbbf24" />
-                                        <Text style={styles.epRowRatingText}>
+                                        <Ionicons name="star" size={Math.max(8, Math.round(10 * ratingScale))} color="#fbbf24" />
+                                        <Text style={[styles.epRowRatingText, { fontSize: Math.max(9, Math.round(11 * ratingScale)) }]}>
                                           {episodeRatings[epKey]}
                                         </Text>
                                       </View>
@@ -4404,7 +4408,7 @@ function TrackModalFormContent({
             {/* Left Pane (Tracking, Scores, Dates, Notes, Actions) */}
             <ScrollView
               style={[styles.tabletLeftPane, { borderRightColor: colors.divider }]}
-              contentContainerStyle={styles.tabletPaneContent}
+              contentContainerStyle={[styles.tabletPaneContent, { padding: Math.round(24 * modalPaddingScale) }]}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               showsVerticalScrollIndicator={true}>
@@ -4419,7 +4423,7 @@ function TrackModalFormContent({
             {/* Right Pane (Rich Info, Cast, TV Episodes Checklist) */}
             <ScrollView
               style={styles.tabletRightPane}
-              contentContainerStyle={styles.tabletPaneContent}
+              contentContainerStyle={[styles.tabletPaneContent, { padding: Math.round(24 * modalPaddingScale) }]}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               showsVerticalScrollIndicator={true}>
@@ -4432,7 +4436,7 @@ function TrackModalFormContent({
           <ScrollView
             contentContainerStyle={[
               styles.scrollContent,
-              { paddingBottom: keyboardHeight > 0 ? 30 : 60 },
+              { padding: Math.round(20 * modalPaddingScale), paddingBottom: keyboardHeight > 0 ? 30 : 60 },
             ]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"

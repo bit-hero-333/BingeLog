@@ -6,6 +6,7 @@ export type ThemePresetId =
   | 'midnight'
   | 'dynamic'
   | 'amoled'
+  | 'amethyst'
   | 'emerald'
   | 'crimson'
   | 'ochre'
@@ -37,7 +38,10 @@ export interface ThemePresetMeta {
   id: ThemePresetId;
   label: string;
   description: string;
+  lightLabel: string;
+  lightDescription: string;
   accentPreview: string;
+  lightAccentPreview?: string;
   darkBgPreview: string;
   lightBgPreview: string;
 }
@@ -54,7 +58,9 @@ export const THEME_PRESET_METAS: ThemePresetMeta[] = [
   {
     id: 'dynamic',
     label: 'Dynamic Material You',
-    description: 'Adapts to your device system wallpaper colors (Android 12+)',
+    description: 'Adapts to your device wallpaper colors (Android 12+)',
+    lightLabel: 'Dynamic Material You',
+    lightDescription: 'Adapts to your device wallpaper colors (Android 12+)',
     accentPreview: '#80b4f8',
     darkBgPreview: '#131418',
     lightBgPreview: '#f8f9fc',
@@ -62,15 +68,20 @@ export const THEME_PRESET_METAS: ThemePresetMeta[] = [
   {
     id: 'midnight',
     label: 'Midnight Slate',
-    description: 'Deep navy-slate with sky blue accents',
+    description: 'Deep navy slate with sky blue accents',
+    lightLabel: 'Daylight Slate',
+    lightDescription: 'Clean cool slate with ocean blue accents',
     accentPreview: '#38bdf8',
+    lightAccentPreview: '#0284c7',
     darkBgPreview: '#0d1017',
     lightBgPreview: '#f8fafc',
   },
   {
     id: 'tmdb',
     label: 'TMDB Deep Ocean',
-    description: 'Official TMDB dark blue (#0d253f), cyan (#01b4e4) & mint (#90cea1)',
+    description: 'Dark TMDB navy with cyan accents',
+    lightLabel: 'TMDB Coastal',
+    lightDescription: 'Soft sky light theme with TMDB cyan accents',
     accentPreview: '#01b4e4',
     darkBgPreview: '#0d253f',
     lightBgPreview: '#f0f9ff',
@@ -78,44 +89,83 @@ export const THEME_PRESET_METAS: ThemePresetMeta[] = [
   {
     id: 'amoled',
     label: 'Pure AMOLED',
-    description: 'True pitch black (#000000) for OLED displays',
+    description: 'True pitch black (#000000) for OLED screens',
+    lightLabel: 'Pure White',
+    lightDescription: 'Crisp pure white (#ffffff) high-contrast theme',
     accentPreview: '#60a5fa',
+    lightAccentPreview: '#2563eb',
     darkBgPreview: '#000000',
     lightBgPreview: '#ffffff',
   },
   {
+    id: 'amethyst',
+    label: 'Amethyst',
+    description: 'Deep dark violet with vibrant purple accents',
+    lightLabel: 'Soft Lavender',
+    lightDescription: 'Light lilac surfaces with rich purple accents',
+    accentPreview: '#a855f7',
+    lightAccentPreview: '#7e22ce',
+    darkBgPreview: '#0e0a16',
+    lightBgPreview: '#faf5ff',
+  },
+  {
     id: 'emerald',
     label: 'Forest Emerald',
-    description: 'Lush dark evergreen with vibrant mint accents',
+    description: 'Dark evergreen with vibrant mint accents',
+    lightLabel: 'Mint Meadow',
+    lightDescription: 'Fresh soft mint with emerald accents',
     accentPreview: '#10b981',
+    lightAccentPreview: '#059669',
     darkBgPreview: '#06130d',
     lightBgPreview: '#f0fdf4',
   },
   {
     id: 'crimson',
     label: 'Wine Crimson',
-    description: 'Rich dark ruby and elegant rose tones',
+    description: 'Rich dark ruby with rose accents',
+    lightLabel: 'Blush Rose',
+    lightDescription: 'Soft rose light theme with crimson accents',
     accentPreview: '#f43f5e',
+    lightAccentPreview: '#e11d48',
     darkBgPreview: '#15080e',
     lightBgPreview: '#fff1f2',
   },
   {
     id: 'ochre',
     label: 'Sand Ochre',
-    description: 'Warm desert dunes and golden amber highlights',
+    description: 'Warm dark amber with golden highlights',
+    lightLabel: 'Warm Ivory',
+    lightDescription: 'Sunlit cream surfaces with golden amber accents',
     accentPreview: '#f59e0b',
+    lightAccentPreview: '#d97706',
     darkBgPreview: '#141008',
     lightBgPreview: '#fefce8',
   },
   {
     id: 'custom',
     label: 'Custom Accent',
-    description: 'Pick your own custom accent and surface colors',
+    description: 'Pick your own custom accent color',
+    lightLabel: 'Custom Accent',
+    lightDescription: 'Pick your own custom accent color',
     accentPreview: '#a855f7',
     darkBgPreview: '#0d1017',
     lightBgPreview: '#ffffff',
   },
 ];
+
+export function getThemePresetMeta(
+  id: ThemePresetId,
+  mode: ThemeMode
+): { label: string; description: string } {
+  const found = THEME_PRESET_METAS.find((p) => p.id === id);
+  if (!found) {
+    return { label: 'Theme', description: '' };
+  }
+  if (mode === 'light') {
+    return { label: found.lightLabel, description: found.lightDescription };
+  }
+  return { label: found.label, description: found.description };
+}
 
 export function getDynamicThemeColors(mode: ThemeMode): ThemeColors {
   if (!isDynamicThemeSupported()) {
@@ -247,6 +297,48 @@ export const PRESET_THEMES: Record<Exclude<ThemePresetId, 'custom' | 'dynamic'>,
       tabBg: '#ffffff',
       tabBorder: '#e4e4e7',
       divider: '#e4e4e7',
+      danger: '#dc2626',
+      warning: '#d97706',
+      success: '#16a34a',
+    },
+  },
+  amethyst: {
+    dark: {
+      background: '#0e0a16',
+      card: '#171124',
+      cardBorder: '#2d2244',
+      cardSelected: '#231a38',
+      primary: '#a855f7',
+      primaryBg: 'rgba(168, 85, 247, 0.16)',
+      primaryText: '#c084fc',
+      text: '#f5f3ff',
+      textSecondary: '#c4b5fd',
+      textMuted: '#8b7aad',
+      inputBg: '#120d1d',
+      headerBg: '#0e0a16',
+      tabBg: '#0e0a16',
+      tabBorder: '#241b38',
+      divider: '#2d2244',
+      danger: '#ef4444',
+      warning: '#f59e0b',
+      success: '#22c55e',
+    },
+    light: {
+      background: '#faf5ff',
+      card: '#ffffff',
+      cardBorder: '#e9d5ff',
+      cardSelected: '#f3e8ff',
+      primary: '#7e22ce',
+      primaryBg: 'rgba(126, 34, 206, 0.12)',
+      primaryText: '#ffffff',
+      text: '#2e1065',
+      textSecondary: '#6b21a8',
+      textMuted: '#7c6599',
+      inputBg: '#fdfaff',
+      headerBg: '#ffffff',
+      tabBg: '#ffffff',
+      tabBorder: '#e9d5ff',
+      divider: '#e9d5ff',
       danger: '#dc2626',
       warning: '#d97706',
       success: '#16a34a',

@@ -7,7 +7,7 @@ import { TMDBService } from '@/services/tmdb';
 import { formatRuntime, getCountdownInfo } from '@/utils/date';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
-import { getTextScale } from '@/utils/sizing';
+import { getTextScale, getRatingScale, getCardScale } from '@/utils/sizing';
 
 interface MediaPosterGridCardProps {
   item: TrackedItem;
@@ -20,6 +20,8 @@ export function MediaPosterGridCard({ item, width, onPress }: MediaPosterGridCar
   const { sizingConfig, triggerHaptic, remindersEnabled, selectedTimezone } = useMedia();
 
   const textScale = getTextScale(sizingConfig?.textSize);
+  const ratingScale = getRatingScale(sizingConfig?.ratingSize);
+  const cardScale = getCardScale(sizingConfig?.cardSize);
   const posterHeight = Math.round(width * 1.5);
   const posterUrl = TMDBService.getImageUrl(item.posterPath, 'w342');
   const statusConfig = STATUS_CONFIG[item.status];
@@ -68,7 +70,7 @@ export function MediaPosterGridCard({ item, width, onPress }: MediaPosterGridCar
       }}
       style={({ pressed }) => [
         styles.container,
-        { width },
+        { width, marginBottom: Math.round(14 * cardScale) },
         pressed && { opacity: 0.85 },
       ]}>
       <View
@@ -104,8 +106,8 @@ export function MediaPosterGridCard({ item, width, onPress }: MediaPosterGridCar
         {/* Top-right user score badge */}
         {item.userScore > 0 && (
           <View style={styles.scoreBadge}>
-            <Ionicons name="star" size={Math.max(9, Math.round(9.5 * textScale))} color="#f59e0b" />
-            <Text style={[styles.scoreBadgeText, { fontSize: Math.max(9, Math.round(9.5 * textScale)) }]}>
+            <Ionicons name="star" size={Math.max(8, Math.round(9.5 * ratingScale))} color="#f59e0b" />
+            <Text style={[styles.scoreBadgeText, { fontSize: Math.max(8, Math.round(9.5 * ratingScale)) }]}>
               {item.userScore}
             </Text>
           </View>

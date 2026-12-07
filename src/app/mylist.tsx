@@ -94,14 +94,28 @@ export default function MyListScreen() {
 
   const effectiveNumColumns = useMemo(() => {
     if (myListViewMode === 'grid') {
-      const isLargePoster =
-        sizingConfig?.posterSize === 'large' || sizingConfig?.posterSize === 'xlarge';
-      if (width >= 1100) return isLargePoster ? 4 : 5;
-      if (width >= 700) return isLargePoster ? 3 : 4;
-      return isLargePoster ? 2 : 3;
+      const gridSize = sizingConfig?.posterGridSize ?? sizingConfig?.posterSize ?? 'medium';
+      if (gridSize === 'small') {
+        if (width >= 1100) return 6;
+        if (width >= 700) return 5;
+        return 4;
+      }
+      if (gridSize === 'xlarge') {
+        if (width >= 1100) return 3;
+        if (width >= 700) return 3;
+        return 2;
+      }
+      if (gridSize === 'large') {
+        if (width >= 1100) return 4;
+        if (width >= 700) return 3;
+        return 2;
+      }
+      if (width >= 1100) return 5;
+      if (width >= 700) return 4;
+      return 3;
     }
     return width >= 1100 ? 3 : width >= 700 ? 2 : 1;
-  }, [myListViewMode, sizingConfig?.posterSize, width]);
+  }, [myListViewMode, sizingConfig?.posterGridSize, sizingConfig?.posterSize, width]);
 
   const gridCardWidth = useMemo(() => {
     const gridHorizontalPadding = 24;

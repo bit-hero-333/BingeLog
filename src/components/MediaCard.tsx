@@ -7,7 +7,7 @@ import { TMDBService } from '@/services/tmdb';
 import { formatDateDisplay, getRelativeTime, formatRuntime, getCountdownInfo } from '@/utils/date';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
-import { getTextScale, getHeaderScale, getPosterScale } from '@/utils/sizing';
+import { getTextScale, getHeaderScale, getPosterScale, getCardScale, getRatingScale } from '@/utils/sizing';
 import { computeCompleteShowRating } from '@/utils/ratings';
 
 interface MediaCardProps {
@@ -33,6 +33,8 @@ export function MediaCard({
   const textScale = getTextScale(sizingConfig?.textSize);
   const headerScale = getHeaderScale(sizingConfig?.headerSize);
   const posterScale = getPosterScale(sizingConfig?.posterSize);
+  const cardScale = getCardScale(sizingConfig?.cardSize);
+  const ratingScale = getRatingScale(sizingConfig?.ratingSize);
   // Normalize fields between TMDBMediaItem and TrackedItem
   const isTrackedItem = 'status' in item;
   const title = ('title' in item && item.title) ? item.title : ('name' in item ? item.name : 'Untitled');
@@ -108,6 +110,7 @@ export function MediaCard({
           backgroundColor: colors.card,
           borderColor: colors.cardBorder,
           minHeight: Math.round(140 * posterScale),
+          marginBottom: Math.round(12 * cardScale),
         },
         style,
         pressed && styles.cardPressed,
@@ -171,7 +174,7 @@ export function MediaCard({
       </View>
 
       {/* Content Info */}
-      <View style={styles.infoContainer}>
+      <View style={[styles.infoContainer, { padding: Math.round(12 * cardScale) }]}>
         <View style={styles.headerRow}>
           <Text
             style={[styles.title, { color: colors.text, fontSize: Math.round(15 * headerScale) }]}
@@ -218,8 +221,8 @@ export function MediaCard({
 
           {voteAverage ? (
             <View style={styles.ratingBadge}>
-              <Ionicons name="star" size={11 * textScale} color="#f59e0b" />
-              <Text style={[styles.ratingText, { fontSize: 11 * textScale }]}>{voteAverage.toFixed(1)}</Text>
+              <Ionicons name="star" size={Math.round(11 * ratingScale)} color="#f59e0b" />
+              <Text style={[styles.ratingText, { fontSize: Math.round(11 * ratingScale) }]}>{voteAverage.toFixed(1)}</Text>
             </View>
           ) : null}
         </View>
@@ -276,14 +279,14 @@ export function MediaCard({
 
               {currentTracked.userScore > 0 && (
                 <View style={styles.userScoreTag}>
-                  <Ionicons name="star" size={11 * textScale} color="#fbbf24" />
-                  <Text style={[styles.userScoreText, { fontSize: 11 * textScale }]}>{currentTracked.userScore}/10</Text>
+                  <Ionicons name="star" size={Math.round(11 * ratingScale)} color="#fbbf24" />
+                  <Text style={[styles.userScoreText, { fontSize: Math.round(11 * ratingScale) }]}>{currentTracked.userScore}/10</Text>
                 </View>
               )}
 
               {completeShowRating && (
                 <View style={styles.completeAvgBadge}>
-                  <Text style={[styles.completeAvgBadgeText, { fontSize: 10 * textScale }]}>
+                  <Text style={[styles.completeAvgBadgeText, { fontSize: Math.round(10 * ratingScale) }]}>
                     {completeShowRating.formatted}
                   </Text>
                 </View>

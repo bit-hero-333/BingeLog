@@ -10,13 +10,15 @@ import { ThemeProvider, useAppTheme } from '@/context/ThemeContext';
 import { UpdateProvider, useAppUpdater } from '@/context/UpdateContext';
 import { AppDialogHost } from '@/components/AppDialog';
 import { UpdateModal } from '@/components/UpdateModal';
+import { getTabBarScale } from '@/utils/sizing';
 
 function TabLayoutContent() {
-  const { trackedItems } = useMedia();
+  const { trackedItems, sizingConfig } = useMedia();
   const { isDark, colors } = useAppTheme();
   const { updateAvailable } = useAppUpdater();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const tabBarScale = getTabBarScale(sizingConfig?.tabBarSize);
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -60,7 +62,8 @@ function TabLayoutContent() {
 
   // Dynamic bottom padding so Android gesture bar or hardware navigation never overlaps icons
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
-  const tabHeight = 56 + bottomInset;
+  const tabHeight = Math.round(56 * tabBarScale) + bottomInset;
+  const tabPadTop = Math.max(4, Math.round(8 * tabBarScale));
 
   return (
     <>
@@ -84,12 +87,12 @@ function TabLayoutContent() {
             borderTopWidth: 1,
             height: tabHeight,
             paddingBottom: bottomInset,
-            paddingTop: 8,
+            paddingTop: tabPadTop,
           },
           tabBarActiveTintColor: colors.primary,
           tabBarInactiveTintColor: colors.textMuted,
           tabBarLabelStyle: {
-            fontSize: 11,
+            fontSize: Math.round(11 * tabBarScale),
             fontWeight: '600',
           },
         }}>
@@ -99,7 +102,7 @@ function TabLayoutContent() {
             title: 'Discover',
             headerTitle: 'BingeLog',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="compass-outline" size={size} color={color} />
+              <Ionicons name="compass-outline" size={Math.round(size * tabBarScale)} color={color} />
             ),
           }}
         />
@@ -116,7 +119,7 @@ function TabLayoutContent() {
               fontWeight: '700',
             },
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="bookmark-outline" size={size} color={color} />
+              <Ionicons name="bookmark-outline" size={Math.round(size * tabBarScale)} color={color} />
             ),
           }}
         />
@@ -126,7 +129,7 @@ function TabLayoutContent() {
             title: 'Stats',
             headerTitle: 'Media Insights',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="stats-chart-outline" size={size} color={color} />
+              <Ionicons name="stats-chart-outline" size={Math.round(size * tabBarScale)} color={color} />
             ),
           }}
         />
@@ -137,7 +140,7 @@ function TabLayoutContent() {
             headerTitle: 'App Settings',
             tabBarIcon: ({ color, size }) => (
               <View style={{ position: 'relative' }}>
-                <Ionicons name="settings-outline" size={size} color={color} />
+                <Ionicons name="settings-outline" size={Math.round(size * tabBarScale)} color={color} />
                 {updateAvailable && (
                   <View
                     style={{

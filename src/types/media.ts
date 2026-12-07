@@ -298,6 +298,13 @@ export interface SizingConfig {
   buttonSize: ElementScale; // buttons, touch targets, icon buttons
   providerSize: ElementScale; // streaming provider chips & badges
   headerSize: ElementScale; // section headers, modal titles, screen titles
+  cardSize?: ElementScale; // card padding & vertical density in lists
+  posterGridSize?: ElementScale; // poster grid column density & thumbnail size
+  ratingSize?: ElementScale; // star badges & 1-10 score controls
+  statsCardSize?: ElementScale; // insight cards padding & headline metrics
+  achievementSize?: ElementScale; // achievement badges, titles, and progress bars
+  tabBarSize?: ElementScale; // bottom navigation bar height, icons, and labels
+  modalPaddingSize?: ElementScale; // inner spacing inside sheets & modals
 }
 
 export const DEFAULT_SIZING_CONFIG: SizingConfig = {
@@ -311,6 +318,13 @@ export const DEFAULT_SIZING_CONFIG: SizingConfig = {
   buttonSize: 'medium',
   providerSize: 'medium',
   headerSize: 'medium',
+  cardSize: 'medium',
+  posterGridSize: 'medium',
+  ratingSize: 'medium',
+  statsCardSize: 'medium',
+  achievementSize: 'medium',
+  tabBarSize: 'medium',
+  modalPaddingSize: 'medium',
 };
 
 export const SIZING_PRESETS: Record<DensityPreset, SizingConfig> = {
@@ -325,6 +339,13 @@ export const SIZING_PRESETS: Record<DensityPreset, SizingConfig> = {
     buttonSize: 'small',
     providerSize: 'small',
     headerSize: 'small',
+    cardSize: 'small',
+    posterGridSize: 'small',
+    ratingSize: 'small',
+    statsCardSize: 'small',
+    achievementSize: 'small',
+    tabBarSize: 'small',
+    modalPaddingSize: 'small',
   },
   default: {
     preset: 'default',
@@ -337,6 +358,13 @@ export const SIZING_PRESETS: Record<DensityPreset, SizingConfig> = {
     buttonSize: 'medium',
     providerSize: 'medium',
     headerSize: 'medium',
+    cardSize: 'medium',
+    posterGridSize: 'medium',
+    ratingSize: 'medium',
+    statsCardSize: 'medium',
+    achievementSize: 'medium',
+    tabBarSize: 'medium',
+    modalPaddingSize: 'medium',
   },
   large: {
     preset: 'large',
@@ -349,6 +377,13 @@ export const SIZING_PRESETS: Record<DensityPreset, SizingConfig> = {
     buttonSize: 'large',
     providerSize: 'large',
     headerSize: 'large',
+    cardSize: 'large',
+    posterGridSize: 'large',
+    ratingSize: 'large',
+    statsCardSize: 'large',
+    achievementSize: 'large',
+    tabBarSize: 'large',
+    modalPaddingSize: 'large',
   },
 };
 

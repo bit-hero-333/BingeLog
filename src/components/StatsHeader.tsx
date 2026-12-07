@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { STATUS_CONFIG } from '@/types/media';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
-import { getTextScale } from '@/utils/sizing';
+import { getTextScale, getStatsCardScale } from '@/utils/sizing';
 
 interface StatsHeaderProps {
   total: number;
@@ -28,16 +28,27 @@ export function StatsHeader({
   const { colors } = useAppTheme();
   const { sizingConfig } = useMedia();
   const textScale = getTextScale(sizingConfig?.textSize);
+  const statsScale = getStatsCardScale(sizingConfig?.statsCardSize);
+  const valueScale = Math.max(textScale, statsScale * 0.96);
 
   if (total === 0) return null;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: colors.card,
+          borderColor: colors.cardBorder,
+          padding: Math.round(14 * statsScale),
+          marginBottom: Math.round(16 * statsScale),
+        },
+      ]}>
       {/* Top summary row */}
       <View style={styles.topRow}>
         <View style={styles.statBox}>
           <Text style={[styles.statLabel, { color: colors.textSecondary, fontSize: Math.round(11 * textScale) }]}>Total Entries</Text>
-          <Text style={[styles.statValue, { color: colors.text, fontSize: Math.round(18 * textScale) }]}>{total}</Text>
+          <Text style={[styles.statValue, { color: colors.text, fontSize: Math.round(18 * valueScale) }]}>{total}</Text>
         </View>
 
         <View style={[styles.statDivider, { backgroundColor: colors.divider }]} />
@@ -45,8 +56,8 @@ export function StatsHeader({
         <View style={styles.statBox}>
           <Text style={[styles.statLabel, { color: colors.textSecondary, fontSize: Math.round(11 * textScale) }]}>Mean Score</Text>
           <View style={styles.scoreRow}>
-            <Ionicons name="star" size={Math.round(14 * textScale)} color="#f59e0b" />
-            <Text style={[styles.statValue, { color: colors.text, fontSize: Math.round(18 * textScale) }]}>
+            <Ionicons name="star" size={Math.round(14 * valueScale)} color="#f59e0b" />
+            <Text style={[styles.statValue, { color: colors.text, fontSize: Math.round(18 * valueScale) }]}>
               {meanScore > 0 ? meanScore.toFixed(1) : '-'}
             </Text>
           </View>
@@ -56,14 +67,14 @@ export function StatsHeader({
 
         <View style={styles.statBox}>
           <Text style={[styles.statLabel, { color: colors.textSecondary, fontSize: Math.round(11 * textScale) }]}>Completed</Text>
-          <Text style={[styles.statValue, { color: STATUS_CONFIG.completed.color, fontSize: Math.round(18 * textScale) }]}>
+          <Text style={[styles.statValue, { color: STATUS_CONFIG.completed.color, fontSize: Math.round(18 * valueScale) }]}>
             {completed}
           </Text>
         </View>
       </View>
 
       {/* Segmented status breakdown bar */}
-      <View style={[styles.segmentedBar, { backgroundColor: colors.cardSelected }]}>
+      <View style={[styles.segmentedBar, { backgroundColor: colors.cardSelected, height: Math.max(4, Math.round(6 * statsScale)) }]}>
         {watching > 0 && (
           <View
             style={{

@@ -21,6 +21,7 @@ import {
 import { TMDBService } from '@/services/tmdb';
 import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
+import { getModalPaddingScale, getRatingScale } from '@/utils/sizing';
 import {
   formatDateDisplay,
   formatDateInput,
@@ -118,6 +119,8 @@ function EpisodeDetailContent({
     deviceNotificationsEnabled,
   } = useMedia();
   const { colors } = useAppTheme();
+  const modalPaddingScale = getModalPaddingScale(sizingConfig?.modalPaddingSize);
+  const ratingScale = getRatingScale(sizingConfig?.ratingSize);
 
   const [isLoading, setIsLoading] = useState(Boolean(apiKey));
   const [details, setDetails] = useState<EpisodeDetailedInfo | null>(null);
@@ -188,7 +191,12 @@ function EpisodeDetailContent({
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { padding: Math.round(20 * modalPaddingScale) },
+        ]}
+        showsVerticalScrollIndicator={false}>
         {/* Large 16:9 Still Preview */}
         {showSeasonEpisodeImages && stillUrl ? (
           <View style={[styles.stillWrapper, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
@@ -246,13 +254,13 @@ function EpisodeDetailContent({
                 }}>
                 <Ionicons
                   name={userRating > 0 ? 'star' : 'star-outline'}
-                  size={15}
+                  size={Math.round(15 * ratingScale)}
                   color={userRating > 0 ? '#fbbf24' : colors.textSecondary}
                 />
                 <Text
                   style={[
                     styles.ratingToggleText,
-                    { color: userRating > 0 ? '#fbbf24' : colors.text },
+                    { color: userRating > 0 ? '#fbbf24' : colors.text, fontSize: Math.round(13 * ratingScale) },
                   ]}>
                   {userRating > 0 ? `${userRating}/10` : 'Rate'}
                 </Text>

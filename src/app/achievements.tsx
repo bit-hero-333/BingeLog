@@ -28,7 +28,7 @@ import { TierRoadmapModal } from '@/components/TierRoadmapModal';
 import { MetallicAchievementBadge } from '@/components/MetallicAchievementBadge';
 import { TrackModal } from '@/components/TrackModal';
 import { TrackedItem } from '@/types/media';
-import { getTextScale, getHeaderScale } from '@/utils/sizing';
+import { getTextScale, getHeaderScale, getAchievementScale } from '@/utils/sizing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const CATEGORY_TABS: { id: AchievementCategory; label: string }[] = [
@@ -50,6 +50,7 @@ export default function AchievementsScreen() {
 
   const textScale = getTextScale(sizingConfig?.textSize);
   const headerScale = getHeaderScale(sizingConfig?.headerSize);
+  const achievementScale = getAchievementScale(sizingConfig?.achievementSize);
 
   const [activeCategory, setActiveCategory] = useState<AchievementCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -130,6 +131,7 @@ export default function AchievementsScreen() {
           {
             backgroundColor: colors.card,
             borderColor: isLocked ? colors.cardBorder : `${tierConfig.color}40`,
+            padding: Math.round(12 * achievementScale),
           },
         ]}
         onPress={() => handleOpenAchievement(item)}>
@@ -141,7 +143,7 @@ export default function AchievementsScreen() {
             iconName={definition.iconName}
             size={50}
             showGlow={false}
-            scale={headerScale}
+            scale={achievementScale}
           />
 
           {/* Title, Badge & 7-Pip Gem Ladder */}
@@ -212,7 +214,7 @@ export default function AchievementsScreen() {
             </Text>
           </View>
 
-          <View style={[styles.statusBarTrack, { backgroundColor: colors.cardBorder }]}>
+          <View style={[styles.statusBarTrack, { backgroundColor: colors.cardBorder, height: Math.max(4, Math.round(6 * achievementScale)) }]}>
             <View
               style={[
                 styles.statusBarFill,

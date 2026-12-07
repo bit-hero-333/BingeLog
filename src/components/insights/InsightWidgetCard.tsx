@@ -14,7 +14,7 @@ import {
   INSIGHT_WIDGET_DEFINITIONS,
 } from '@/types/insights';
 import { InsightsEngine, WidgetSurfaceData } from '@/services/insightsEngine';
-import { getTextScale, getHeaderScale } from '@/utils/sizing';
+import { getTextScale, getHeaderScale, getStatsCardScale } from '@/utils/sizing';
 import { TrackedItem } from '@/types/media';
 
 interface InsightWidgetCardProps {
@@ -37,6 +37,7 @@ export function InsightWidgetCard({
 
   const textScale = getTextScale(sizingConfig?.textSize);
   const headerScale = getHeaderScale(sizingConfig?.headerSize);
+  const statsScale = getStatsCardScale(sizingConfig?.statsCardSize);
 
   const def = INSIGHT_WIDGET_DEFINITIONS[config.id];
   const surface: WidgetSurfaceData = InsightsEngine.computeSurface(config.id, items);
@@ -65,6 +66,8 @@ export function InsightWidgetCard({
           {
             backgroundColor: colors.card,
             borderColor: colors.cardBorder,
+            paddingHorizontal: Math.round(12 * statsScale),
+            paddingVertical: Math.round(10 * statsScale),
             opacity: pressed ? 0.8 : 1,
           },
         ]}
@@ -94,6 +97,8 @@ export function InsightWidgetCard({
           {
             backgroundColor: colors.card,
             borderColor: colors.cardBorder,
+            padding: Math.round(12 * statsScale),
+            minHeight: Math.round(100 * statsScale),
             opacity: pressed ? 0.85 : 1,
           },
         ]}
@@ -111,7 +116,7 @@ export function InsightWidgetCard({
           <Text style={[styles.halfCardTitle, { color: accentColor, fontSize: 10.5 * headerScale }]} numberOfLines={1}>
             {def.title.toUpperCase()}
           </Text>
-          <Text style={[styles.halfCardValue, { color: colors.text, fontSize: 19 * headerScale }]} numberOfLines={1}>
+          <Text style={[styles.halfCardValue, { color: colors.text, fontSize: Math.round(19 * Math.max(headerScale, statsScale) * 0.98) }]} numberOfLines={1}>
             {surface.primaryValue}
           </Text>
           {surface.secondaryValue && (
@@ -132,6 +137,7 @@ export function InsightWidgetCard({
         {
           backgroundColor: colors.card,
           borderColor: colors.cardBorder,
+          padding: Math.round(14 * statsScale),
           opacity: pressed ? 0.88 : 1,
         },
       ]}
@@ -147,7 +153,7 @@ export function InsightWidgetCard({
             <Text style={[styles.fullCardEyebrow, { color: accentColor, fontSize: 10.5 * textScale }]}>
               {def.title.toUpperCase()}
             </Text>
-            <Text style={[styles.fullCardMain, { color: colors.text, fontSize: 24 * headerScale }]} numberOfLines={1}>
+            <Text style={[styles.fullCardMain, { color: colors.text, fontSize: Math.round(24 * Math.max(headerScale, statsScale) * 0.98) }]} numberOfLines={1}>
               {surface.primaryValue}
             </Text>
           </View>

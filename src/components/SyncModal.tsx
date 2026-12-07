@@ -18,6 +18,7 @@ import QRCode from 'react-native-qrcode-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
+import { getModalPaddingScale } from '@/utils/sizing';
 import {
   generateSyncCode,
   normalizeSyncCode,
@@ -78,6 +79,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   } = useMedia();
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const modalPaddingScale = getModalPaddingScale(sizingConfig?.modalPaddingSize);
   const isTablet = windowWidth >= 720;
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
@@ -1041,7 +1043,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
           {/* Review Diff Modal Sub-view */}
           {(pendingManifest || pendingPayload) && diffSummary ? (
             <ScrollView
-              contentContainerStyle={styles.scrollContent}
+              contentContainerStyle={[styles.scrollContent, { padding: Math.round(18 * modalPaddingScale), paddingBottom: 40 }]}
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled">
               <View style={[styles.reviewCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -1253,7 +1255,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
             /* MAIN SEND / RECEIVE DASHBOARD */
             /* ============================================================== */
             <ScrollView
-              contentContainerStyle={styles.scrollContent}
+              contentContainerStyle={[styles.scrollContent, { padding: Math.round(18 * modalPaddingScale), paddingBottom: 40 }]}
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled">
               {/* Primary Show Code / Enter or Scan Toggle */}
