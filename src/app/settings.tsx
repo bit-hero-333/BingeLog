@@ -19,7 +19,6 @@ import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { TMDBService } from '@/services/tmdb';
 import { HardcoverService, HardcoverQuotaInfo } from '@/services/hardcover';
-import { GoogleBooksService } from '@/services/googleBooks';
 import { MetronService, MetronRateLimitInfo } from '@/services/metron';
 import { StorageService, AutoBackupInfo } from '@/services/storage';
 import {
@@ -147,9 +146,6 @@ export default function SettingsScreen() {
     hardcoverApiToken,
     setHardcoverApiToken,
     removeHardcoverApiToken,
-    googleBooksApiKey,
-    setGoogleBooksApiKey,
-    removeGoogleBooksApiKey,
     metronApiToken,
     setMetronApiToken,
     removeMetronApiToken,
@@ -434,12 +430,6 @@ export default function SettingsScreen() {
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ valid: boolean; message: string } | null>(null);
 
-  const [customBooksKey, setCustomBooksKey] = useState<string | null>(null);
-  const inputBooksKey = customBooksKey !== null ? customBooksKey : (googleBooksApiKey || '');
-  const [showBooksKey, setShowBooksKey] = useState(false);
-  const [isTestingBooks, setIsTestingBooks] = useState(false);
-  const [booksTestResult, setBooksTestResult] = useState<{ valid: boolean; message: string } | null>(null);
-
   const [customHardcoverToken, setCustomHardcoverToken] = useState<string | null>(null);
   const inputHardcoverToken = customHardcoverToken !== null ? customHardcoverToken : (hardcoverApiToken || '');
   const [showHardcoverToken, setShowHardcoverToken] = useState(false);
@@ -520,48 +510,6 @@ export default function SettingsScreen() {
             await removeApiKey();
             setCustomKey('');
             setTestResult(null);
-          },
-        },
-      ]
-    );
-  };
-
-  const handleSaveBooksKey = async () => {
-    if (!inputBooksKey.trim()) {
-      Alert.alert('Empty Key', 'Please enter a valid Google Books API key.');
-      return;
-    }
-
-    setIsTestingBooks(true);
-    setBooksTestResult(null);
-
-    const result = await GoogleBooksService.testApiKey(inputBooksKey.trim());
-    setIsTestingBooks(false);
-    setBooksTestResult(result);
-
-    if (result.valid) {
-      await setGoogleBooksApiKey(inputBooksKey.trim());
-      triggerHaptic('success');
-      Alert.alert('Success', 'Google Books API key verified and saved.');
-    } else {
-      triggerHaptic('warning');
-      Alert.alert('Verification Failed', result.message);
-    }
-  };
-
-  const handleRemoveBooksKey = () => {
-    Alert.alert(
-      'Remove Google Books Key',
-      'Remove your saved Google Books API key from this device?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            await removeGoogleBooksApiKey();
-            setCustomBooksKey('');
-            setBooksTestResult(null);
           },
         },
       ]
@@ -3156,7 +3104,6 @@ export default function SettingsScreen() {
                 {[
                   apiKey ? 'TMDB' : null,
                   hardcoverApiToken ? 'Hardcover' : null,
-                  googleBooksApiKey ? 'Google Books' : null,
                   metronApiToken ? 'Metron' : null,
                 ]
                   .filter(Boolean)
@@ -3259,7 +3206,7 @@ export default function SettingsScreen() {
 
             {/* Guide: How to get TMDB Key */}
             <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>HOW TO GET A FREE KEY</Text>
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>HOW TO GET YOUR API KEY</Text>
             <View style={styles.stepList}>
               <View style={styles.stepItem}>
                 <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>1</Text>
@@ -3270,7 +3217,7 @@ export default function SettingsScreen() {
                     onPress={() => void Linking.openURL('https://www.themoviedb.org')}>
                     themoviedb.org
                   </Text>{' '}
-                  and sign up for a free account.
+                  and create an account.
                 </Text>
               </View>
 
@@ -3295,6 +3242,19 @@ export default function SettingsScreen() {
                   Copy your <Text style={[styles.bold, { color: colors.text }]}>API Key (v3)</Text> or <Text style={[styles.bold, { color: colors.text }]}>API Read Access Token</Text> and paste it above.
                 </Text>
               </View>
+
+              <View style={styles.stepItem}>
+                <Ionicons name="information-circle-outline" size={18} color={colors.primary} style={styles.stepInfoIcon} />
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Review TMDB&apos;s{' '}
+                  <Text
+                    style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
+                    onPress={() => void Linking.openURL('https://www.themoviedb.org/api-terms-of-use')}>
+                    API Terms of Use
+                  </Text>{' '}
+                  for usage guidelines.
+                </Text>
+              </View>
             </View>
 
             {/* 2. HARDCOVER */}
@@ -3303,7 +3263,7 @@ export default function SettingsScreen() {
               HARDCOVER (BOOKS & AUDIOBOOKS)
             </Text>
             <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-              Primary source for books, series order, and audiobooks (runtimes and narrators). Free account, 5,000 requests/day.
+              Primary source for books and audiobooks.
             </Text>
 
             <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
@@ -3402,14 +3362,14 @@ export default function SettingsScreen() {
                     style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
                     onPress={() => void Linking.openURL('https://hardcover.app/account/api')}>
                     hardcover.app/account/api
-                  </Text>{' '}
-                  (free account).
+                  </Text>
+                  .
                 </Text>
               </View>
               <View style={styles.stepItem}>
                 <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>2</Text>
                 <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
-                  Copy your <Text style={[styles.bold, { color: colors.text }]}>Hardcover API Key</Text> (you can paste it with or without &ldquo;Bearer &rdquo;).
+                  Copy your <Text style={[styles.bold, { color: colors.text }]}>Hardcover API Key</Text>.
                 </Text>
               </View>
               <View style={styles.stepItem}>
@@ -3418,125 +3378,21 @@ export default function SettingsScreen() {
                   Paste it above and tap <Text style={[styles.bold, { color: colors.text }]}>Verify & Save Token</Text>.
                 </Text>
               </View>
-            </View>
-
-            {/* 3. GOOGLE BOOKS */}
-            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 18 }]} />
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
-              GOOGLE BOOKS (BOOKS FALLBACK)
-            </Text>
-            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-              Optional fallback for books and ISBN lookups if something is missing on Hardcover. Free key from Google Cloud Console.
-            </Text>
-
-            <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <TextInput
-                style={[styles.input, { color: colors.text, fontSize: 13 * textScale }]}
-                placeholder="Paste your Google Books API key..."
-                placeholderTextColor={colors.textMuted}
-                value={inputBooksKey}
-                onChangeText={(text) => {
-                  setCustomBooksKey(text);
-                  setBooksTestResult(null);
-                }}
-                secureTextEntry={!showBooksKey}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              <Pressable
-                style={styles.eyeBtn}
-                onPress={() => setShowBooksKey(!showBooksKey)}>
-                <Ionicons
-                  name={showBooksKey ? 'eye-off-outline' : 'eye-outline'}
-                  size={Math.round(18 * buttonScale)}
-                  color={colors.textSecondary}
-                />
-              </Pressable>
-            </View>
-
-            {booksTestResult && (
-              <View
-                style={[
-                  styles.testResultBox,
-                  booksTestResult.valid ? styles.testResultSuccess : styles.testResultError,
-                ]}>
-                <Ionicons
-                  name={booksTestResult.valid ? 'checkmark-circle' : 'alert-circle'}
-                  size={Math.round(16 * textScale)}
-                  color={booksTestResult.valid ? '#22c55e' : '#ef4444'}
-                />
-                <Text
-                  style={[
-                    styles.testResultText,
-                    { fontSize: 12 * textScale },
-                    booksTestResult.valid ? styles.testResultSuccessText : styles.testResultErrorText,
-                  ]}>
-                  {booksTestResult.message}
-                </Text>
-              </View>
-            )}
-
-            <View style={styles.buttonRow}>
-              <Pressable
-                style={[styles.saveBtn, dynTypography.presetBtn, { backgroundColor: colors.primary }, isTestingBooks && styles.btnDisabled]}
-                onPress={handleSaveBooksKey}
-                disabled={isTestingBooks}>
-                {isTestingBooks ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <>
-                    <Ionicons name="checkmark-sharp" size={Math.round(16 * buttonScale)} color="#ffffff" />
-                    <Text style={[styles.saveBtnText, dynTypography.presetBtnText]}>Verify & Save Key</Text>
-                  </>
-                )}
-              </Pressable>
-
-              {googleBooksApiKey && (
-                <Pressable
-                  style={[styles.removeBtn, dynTypography.presetBtn]}
-                  onPress={handleRemoveBooksKey}>
-                  <Ionicons name="trash-outline" size={Math.round(16 * buttonScale)} color="#ef4444" />
-                  <Text style={[styles.removeBtnText, dynTypography.presetBtnText]}>Remove</Text>
-                </Pressable>
-              )}
-            </View>
-
-            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
-            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>HOW TO GET A GOOGLE BOOKS KEY</Text>
-            <View style={styles.stepList}>
               <View style={styles.stepItem}>
-                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>1</Text>
+                <Ionicons name="information-circle-outline" size={18} color={colors.primary} style={styles.stepInfoIcon} />
                 <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
-                  Open{' '}
+                  Standard accounts have daily API request limits. Visit{' '}
                   <Text
                     style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
-                    onPress={() => void Linking.openURL('https://console.cloud.google.com/apis/library/books.googleapis.com')}>
-                    Google Cloud Console
+                    onPress={() => void Linking.openURL('https://hardcover.app')}>
+                    hardcover.app
                   </Text>{' '}
-                  and create or pick a project (no billing card needed).
-                </Text>
-              </View>
-              <View style={styles.stepItem}>
-                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>2</Text>
-                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
-                  Enable <Text style={[styles.bold, { color: colors.text }]}>Books API</Text> in the API Library.
-                </Text>
-              </View>
-              <View style={styles.stepItem}>
-                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>3</Text>
-                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
-                  Tap <Text style={[styles.bold, { color: colors.text }]}>Create Credentials</Text> → <Text style={[styles.bold, { color: colors.text }]}>API key</Text>. If the Credential Type wizard appears, select <Text style={[styles.bold, { color: colors.text }]}>Public data</Text> → <Text style={[styles.bold, { color: colors.text }]}>Next</Text>.
-                </Text>
-              </View>
-              <View style={styles.stepItem}>
-                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>4</Text>
-                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
-                  Paste the key above and tap <Text style={[styles.bold, { color: colors.text }]}>Verify & Save Key</Text>.
+                  for quota and plan details.
                 </Text>
               </View>
             </View>
 
-            {/* 4. METRON */}
+            {/* 3. METRON */}
             <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 18 }]} />
             <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
               METRON (COMICS)
@@ -3642,8 +3498,8 @@ export default function SettingsScreen() {
                     style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
                     onPress={() => void Linking.openURL('https://metron.cloud')}>
                     metron.cloud
-                  </Text>{' '}
-                  (free account).
+                  </Text>
+                  .
                 </Text>
               </View>
               <View style={styles.stepItem}>
@@ -3656,6 +3512,18 @@ export default function SettingsScreen() {
                 <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>3</Text>
                 <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
                   Paste the token above and tap <Text style={[styles.bold, { color: colors.text }]}>Verify & Save Token</Text> to check connection and live quota.
+                </Text>
+              </View>
+              <View style={styles.stepItem}>
+                <Ionicons name="information-circle-outline" size={18} color={colors.primary} style={styles.stepInfoIcon} />
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Standard accounts have per-minute and daily API limits. Visit{' '}
+                  <Text
+                    style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
+                    onPress={() => void Linking.openURL('https://metron.cloud')}>
+                    metron.cloud
+                  </Text>{' '}
+                  for current quota details.
                 </Text>
               </View>
             </View>
@@ -3711,7 +3579,7 @@ export default function SettingsScreen() {
             </View>
 
             <Text selectable style={[styles.infoSub, { color: colors.textSecondary }]}>
-              Media tracker for Movies and TV Shows.
+              Media tracker for Movies, TV Shows, Books, Audiobooks, and Comics.
             </Text>
 
             <Text selectable style={[styles.infoAiCredit, { color: colors.textSecondary }]}>
@@ -3886,10 +3754,87 @@ export default function SettingsScreen() {
                 style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
                 onPress={() => void Linking.openURL('https://www.themoviedb.org')}>
                 The Movie Database (TMDB)
-              </Text>.
+              </Text>
+              . Support TMDB via{' '}
+              <Text
+                style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://www.themoviedb.org/subscribe')}>
+                TMDB Subscribe
+              </Text>
+              .
             </Text>
 
-            <Text selectable style={[styles.flaticonAttributionText, { color: colors.textMuted }]}>
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, width: '100%', marginVertical: 12 }]} />
+
+            {/* Hardcover Attribution */}
+            <View style={styles.tmdbAttributionHeader}>
+              <Image
+                source={
+                  isDark
+                    ? require('@/assets/images/hardcover/hardcover-logo-dark.png')
+                    : require('@/assets/images/hardcover/hardcover-logo-light.png')
+                }
+                style={styles.hardcoverLogoImage}
+                contentFit="contain"
+              />
+            </View>
+
+            <Text selectable style={[styles.tmdbMetaText, { color: colors.textMuted, marginTop: 2 }]}>
+              Book and audiobook metadata provided by{' '}
+              <Text
+                style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://hardcover.app')}>
+                Hardcover
+              </Text>
+              . Support their independent platform via{' '}
+              <Text
+                style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://hardcover.app/supporter')}>
+                Hardcover Supporter
+              </Text>
+              .
+            </Text>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, width: '100%', marginVertical: 12 }]} />
+
+            {/* Metron Attribution */}
+            <View style={styles.tmdbAttributionHeader}>
+              <Image
+                source={
+                  isDark
+                    ? require('@/assets/images/metron/metron-logo-dark.png')
+                    : require('@/assets/images/metron/metron-logo-light.png')
+                }
+                style={styles.metronLogoImage}
+                contentFit="contain"
+              />
+            </View>
+
+            <Text selectable style={[styles.tmdbMetaText, { color: colors.textMuted, marginTop: 2 }]}>
+              Comic metadata and cover images courtesy of{' '}
+              <Text
+                style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://metron.cloud')}>
+                Metron Project
+              </Text>
+              , licensed under{' '}
+              <Text
+                style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/')}>
+                CC BY-SA 4.0
+              </Text>
+              . Support Metron on{' '}
+              <Text
+                style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://opencollective.com/metron')}>
+                Open Collective
+              </Text>
+              .
+            </Text>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, width: '100%', marginVertical: 12 }]} />
+
+            <Text selectable style={[styles.flaticonAttributionText, { color: colors.textMuted, marginTop: 0 }]}>
               App icon:{' '}
               <Text
                 style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
@@ -3905,7 +3850,19 @@ export default function SettingsScreen() {
               <Text
                 style={{ color: colors.primary, textDecorationLine: 'underline' }}
                 onPress={() => void Linking.openURL('https://www.themoviedb.org')}>
-                The Movie Database (TMDB)
+                TMDB
+              </Text>
+              ,{' '}
+              <Text
+                style={{ color: colors.primary, textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://hardcover.app')}>
+                Hardcover
+              </Text>
+              , or the{' '}
+              <Text
+                style={{ color: colors.primary, textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://metron.cloud')}>
+                Metron Project
               </Text>
               . Released under the{' '}
               <Text
@@ -3920,7 +3877,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 76 • Expo SDK 57
+              Version {currentAppVersion} • Build 77 • Expo SDK 57
             </Text>
           </View>
         )}
@@ -4808,6 +4765,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  stepInfoIcon: {
+    width: 20,
+    textAlign: 'center',
+    marginTop: 1,
+  },
   stepText: {
     flex: 1,
     fontSize: 12,
@@ -5005,7 +4967,15 @@ const styles = StyleSheet.create({
   },
   tmdbLogoImage: {
     width: 140,
-    height: 24,
+    height: 20,
+  },
+  hardcoverLogoImage: {
+    width: 156,
+    height: 26,
+  },
+  metronLogoImage: {
+    width: 152,
+    height: 43,
   },
   tmdbLegalText: {
     fontSize: 12,

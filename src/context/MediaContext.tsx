@@ -47,9 +47,6 @@ interface MediaContextType {
   hardcoverApiToken: string | null;
   setHardcoverApiToken: (token: string) => Promise<boolean>;
   removeHardcoverApiToken: () => Promise<boolean>;
-  googleBooksApiKey: string | null;
-  setGoogleBooksApiKey: (key: string) => Promise<boolean>;
-  removeGoogleBooksApiKey: () => Promise<boolean>;
   metronApiToken: string | null;
   setMetronApiToken: (token: string) => Promise<boolean>;
   removeMetronApiToken: () => Promise<boolean>;
@@ -163,7 +160,6 @@ const MediaContext = createContext<MediaContextType | undefined>(undefined);
 export function MediaProvider({ children }: { children: React.ReactNode }) {
   const [apiKey, setApiKeyState] = useState<string | null>(null);
   const [hardcoverApiToken, setHardcoverApiTokenState] = useState<string | null>(null);
-  const [googleBooksApiKey, setGoogleBooksApiKeyState] = useState<string | null>(null);
   const [metronApiToken, setMetronApiTokenState] = useState<string | null>(null);
   const [trackedItems, setTrackedItems] = useState<TrackedItem[]>([]);
   const [deletedItems, setDeletedItems] = useState<DeletedItemsMap>({});
@@ -215,7 +211,6 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         const [
           savedKey,
           savedHardcoverToken,
-          savedGoogleBooksKey,
           savedMetronToken,
           savedItems,
           savedDeletedItems,
@@ -250,7 +245,6 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         ] = await Promise.all([
           StorageService.getApiKey(),
           StorageService.getHardcoverApiToken(),
-          StorageService.getGoogleBooksApiKey(),
           StorageService.getMetronApiToken(),
           StorageService.getTrackedItems(),
           StorageService.getDeletedItems(),
@@ -285,7 +279,6 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         ]);
         if (savedKey) setApiKeyState(savedKey);
         if (savedHardcoverToken) setHardcoverApiTokenState(savedHardcoverToken);
-        if (savedGoogleBooksKey) setGoogleBooksApiKeyState(savedGoogleBooksKey);
         if (savedMetronToken) setMetronApiTokenState(savedMetronToken);
         setShowSeasonEpisodeImagesState(savedSeasonEpImages);
         setShowActorImagesState(savedActorImages);
@@ -506,22 +499,6 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
     const success = await StorageService.saveApiKey(key);
     if (success) {
       setApiKeyState(key.trim());
-    }
-    return success;
-  };
-
-  const setGoogleBooksApiKey = async (key: string): Promise<boolean> => {
-    const success = await StorageService.saveGoogleBooksApiKey(key);
-    if (success) {
-      setGoogleBooksApiKeyState(key.trim());
-    }
-    return success;
-  };
-
-  const removeGoogleBooksApiKey = async (): Promise<boolean> => {
-    const success = await StorageService.removeGoogleBooksApiKey();
-    if (success) {
-      setGoogleBooksApiKeyState(null);
     }
     return success;
   };
@@ -1185,9 +1162,6 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         hardcoverApiToken,
         setHardcoverApiToken,
         removeHardcoverApiToken,
-        googleBooksApiKey,
-        setGoogleBooksApiKey,
-        removeGoogleBooksApiKey,
         metronApiToken,
         setMetronApiToken,
         removeMetronApiToken,
