@@ -470,6 +470,7 @@ export default function SettingsScreen() {
   const [isRestoringAutoBackup, setIsRestoringAutoBackup] = useState(false);
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
+  const [showCcLicenseModal, setShowCcLicenseModal] = useState(false);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showColorWheelModal, setShowColorWheelModal] = useState(false);
 
@@ -3814,7 +3815,10 @@ export default function SettingsScreen() {
               , licensed under{' '}
               <Text
                 style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
-                onPress={() => void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/')}>
+                onPress={() => {
+                  triggerHaptic('selection');
+                  setShowCcLicenseModal(true);
+                }}>
                 CC BY-SA 4.0
               </Text>
               . Support Metron on{' '}
@@ -3871,7 +3875,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 78 • Expo SDK 57
+              Version {currentAppVersion} • Build 79 • Expo SDK 57
             </Text>
           </View>
         )}
@@ -4120,6 +4124,73 @@ export default function SettingsScreen() {
               <Text selectable style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18, fontWeight: '600' }}>
                 THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
               </Text>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* CC BY-SA 4.0 License Modal */}
+      <Modal
+        visible={showCcLicenseModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowCcLicenseModal(false)}>
+        <View style={styles.dialogOverlay}>
+          <Pressable style={styles.backdrop} onPress={() => setShowCcLicenseModal(false)} />
+          <View style={[styles.strategySheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <View style={[styles.strategyHeader, { borderBottomColor: colors.divider }]}>
+              <Text style={[styles.strategyHeaderTitle, { color: colors.text }]}>CC BY-SA 4.0 License</Text>
+              <Pressable onPress={() => setShowCcLicenseModal(false)} hitSlop={8}>
+                <Ionicons name="close" size={20} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+            <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+              <Text selectable style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>
+                Creative Commons Attribution-ShareAlike 4.0 International
+              </Text>
+              <Text selectable style={{ color: colors.textSecondary, fontSize: 12.5, lineHeight: 19 }}>
+                Comic metadata and cover images displayed in BingeLog are sourced from the Metron Project unmodified under CC BY-SA 4.0. BingeLog&apos;s own source code is licensed separately under the MIT License.
+              </Text>
+              <View style={{ gap: 4 }}>
+                <Text selectable style={{ color: colors.text, fontSize: 12.5, fontWeight: '700' }}>
+                  You are free to:
+                </Text>
+                <Text selectable style={{ color: colors.textSecondary, fontSize: 12.5, lineHeight: 19 }}>
+                  Share — copy and redistribute the material in any medium or format.{'\n'}Adapt — remix, transform, and build upon the material for any purpose.
+                </Text>
+              </View>
+              <View style={{ gap: 4 }}>
+                <Text selectable style={{ color: colors.text, fontSize: 12.5, fontWeight: '700' }}>
+                  Under the following terms:
+                </Text>
+                <Text selectable style={{ color: colors.textSecondary, fontSize: 12.5, lineHeight: 19 }}>
+                  Attribution — You must give appropriate credit, provide a link to the license, and indicate if changes were made, without suggesting endorsement.{'\n'}ShareAlike — If you remix, transform, or build upon the material, you must distribute your contributions under the same license.{'\n'}No additional restrictions — You may not apply legal terms or technological measures that legally restrict others from doing anything the license permits.
+                </Text>
+              </View>
+              <View style={{ borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: 12, gap: 8 }}>
+                <Pressable
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/');
+                  }}>
+                  <Ionicons name="open-outline" size={14} color={colors.primary} />
+                  <Text style={{ color: colors.primary, fontSize: 12.5, fontWeight: '700', textDecorationLine: 'underline' }}>
+                    View License Deed (creativecommons.org/licenses/by-sa/4.0)
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/legalcode');
+                  }}>
+                  <Ionicons name="open-outline" size={14} color={colors.primary} />
+                  <Text style={{ color: colors.primary, fontSize: 12.5, fontWeight: '700', textDecorationLine: 'underline' }}>
+                    Read Full Legal Code
+                  </Text>
+                </Pressable>
+              </View>
             </ScrollView>
           </View>
         </View>
