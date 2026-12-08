@@ -24,7 +24,7 @@ BingeLog is an independent personal project and is **not** affiliated with, endo
   <img src="assets/images/tmdb/tmdb-logo-short.png" alt="TMDB" width="140" />
 </a>
 
-This product uses the TMDB API but is not endorsed or certified by TMDB. All movie and TV metadata, posters, backdrops, and cast information are provided courtesy of [The Movie Database (TMDB)](https://www.themoviedb.org/). Support TMDB via [TMDB Subscribe](https://www.themoviedb.org/subscribe).
+This product uses the TMDB API but is not endorsed or certified by TMDB. All movie and TV metadata, posters, backdrops, and cast information are provided courtesy of [The Movie Database (TMDB)](https://www.themoviedb.org/).
 
 #### Hardcover (Books & Audiobooks)
 <a href="https://hardcover.app/">

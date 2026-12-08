@@ -3755,12 +3755,6 @@ export default function SettingsScreen() {
                 onPress={() => void Linking.openURL('https://www.themoviedb.org')}>
                 The Movie Database (TMDB)
               </Text>
-              . Support TMDB via{' '}
-              <Text
-                style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
-                onPress={() => void Linking.openURL('https://www.themoviedb.org/subscribe')}>
-                TMDB Subscribe
-              </Text>
               .
             </Text>
 
@@ -3877,7 +3871,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 77 • Expo SDK 57
+              Version {currentAppVersion} • Build 78 • Expo SDK 57
             </Text>
           </View>
         )}
