@@ -5,6 +5,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { TrackedItem } from '@/types/media';
 import { DeletedItemsMap } from '@/services/storage';
+import { HardcoverService } from '@/services/hardcover';
 import { MetronService } from '@/services/metron';
 
 export interface StorageMetrics {
@@ -157,6 +158,7 @@ export async function clearImageCache(): Promise<{ success: boolean; freedBytes:
   try {
     await Image.clearDiskCache();
     await Image.clearMemoryCache();
+    await HardcoverService.clearCache();
     await MetronService.clearCache();
 
     let afterBytes = 0;
@@ -187,7 +189,7 @@ export async function exportWatchlistBackup(
   try {
     const backup: BackupData = {
       app: 'BingeLog',
-      version: '0.38.0',
+      version: '0.38.1',
       exportedAt: new Date().toISOString(),
       itemCount: trackedItems.length,
       trackedItems,

@@ -18,6 +18,7 @@ import { Image } from 'expo-image';
 import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { TMDBService } from '@/services/tmdb';
+import { HardcoverService, HardcoverQuotaInfo } from '@/services/hardcover';
 import { GoogleBooksService } from '@/services/googleBooks';
 import { MetronService, MetronRateLimitInfo } from '@/services/metron';
 import { StorageService, AutoBackupInfo } from '@/services/storage';
@@ -143,6 +144,9 @@ export default function SettingsScreen() {
     apiKey,
     setApiKey,
     removeApiKey,
+    hardcoverApiToken,
+    setHardcoverApiToken,
+    removeHardcoverApiToken,
     googleBooksApiKey,
     setGoogleBooksApiKey,
     removeGoogleBooksApiKey,
@@ -436,6 +440,13 @@ export default function SettingsScreen() {
   const [isTestingBooks, setIsTestingBooks] = useState(false);
   const [booksTestResult, setBooksTestResult] = useState<{ valid: boolean; message: string } | null>(null);
 
+  const [customHardcoverToken, setCustomHardcoverToken] = useState<string | null>(null);
+  const inputHardcoverToken = customHardcoverToken !== null ? customHardcoverToken : (hardcoverApiToken || '');
+  const [showHardcoverToken, setShowHardcoverToken] = useState(false);
+  const [isTestingHardcover, setIsTestingHardcover] = useState(false);
+  const [hardcoverTestResult, setHardcoverTestResult] = useState<{ valid: boolean; message: string } | null>(null);
+  const [hardcoverQuota, setHardcoverQuota] = useState<HardcoverQuotaInfo | null>(null);
+
   const [customMetronToken, setCustomMetronToken] = useState<string | null>(null);
   const inputMetronToken = customMetronToken !== null ? customMetronToken : (metronApiToken || '');
   const [showMetronToken, setShowMetronToken] = useState(false);
@@ -446,10 +457,13 @@ export default function SettingsScreen() {
   useEffect(() => {
     if (!expandedSections.api) return;
     let mounted = true;
-    void MetronService.getSavedRateLimit().then((rl) => {
-      if (mounted && rl) {
-        setMetronRateLimit(rl);
-      }
+    void Promise.all([
+      MetronService.getSavedRateLimit(),
+      HardcoverService.getDailyUsage(),
+    ]).then(([rl, hcQuota]) => {
+      if (!mounted) return;
+      if (rl) setMetronRateLimit(rl);
+      setHardcoverQuota(hcQuota);
     });
     return () => {
       mounted = false;
@@ -599,6 +613,51 @@ export default function SettingsScreen() {
     );
   };
 
+  const handleSaveHardcoverToken = async () => {
+    if (!inputHardcoverToken.trim()) {
+      Alert.alert('Empty Token', 'Please enter your Hardcover API token.');
+      return;
+    }
+
+    setIsTestingHardcover(true);
+    setHardcoverTestResult(null);
+
+    const result = await HardcoverService.testApiToken(inputHardcoverToken.trim());
+    setIsTestingHardcover(false);
+    setHardcoverTestResult({ valid: result.valid, message: result.message });
+    if (result.quota) {
+      setHardcoverQuota(result.quota);
+    }
+
+    if (result.valid) {
+      await setHardcoverApiToken(inputHardcoverToken.trim());
+      triggerHaptic('success');
+      Alert.alert('Success', 'Hardcover API token verified and saved.');
+    } else {
+      triggerHaptic('warning');
+      Alert.alert('Verification Failed', result.message);
+    }
+  };
+
+  const handleRemoveHardcoverToken = () => {
+    Alert.alert(
+      'Remove Hardcover Token',
+      'Remove your saved Hardcover API token from this device?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            await removeHardcoverApiToken();
+            setCustomHardcoverToken('');
+            setHardcoverTestResult(null);
+          },
+        },
+      ]
+    );
+  };
+
   const handleClearAllData = () => {
     Alert.alert(
       'Clear All Media',
@@ -652,6 +711,7 @@ export default function SettingsScreen() {
             try {
               const res = await clearImageCache();
               setMetronRateLimit(null);
+              setHardcoverQuota(null);
               await loadStorageMetrics();
               if (res.success) {
                 Alert.alert(
@@ -3095,6 +3155,7 @@ export default function SettingsScreen() {
               <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
                 {[
                   apiKey ? 'TMDB' : null,
+                  hardcoverApiToken ? 'Hardcover' : null,
                   googleBooksApiKey ? 'Google Books' : null,
                   metronApiToken ? 'Metron' : null,
                 ]
@@ -3236,13 +3297,136 @@ export default function SettingsScreen() {
               </View>
             </View>
 
-            {/* 2. GOOGLE BOOKS */}
+            {/* 2. HARDCOVER */}
             <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 18 }]} />
             <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
-              GOOGLE BOOKS (BOOKS)
+              HARDCOVER (BOOKS & AUDIOBOOKS)
             </Text>
             <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-              Free API key from Google Cloud Console for searching books, authors, ISBNs, and page counts.
+              Primary source for books, series order, and audiobooks (runtimes and narrators). Free account, 5,000 requests/day.
+            </Text>
+
+            <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              <TextInput
+                style={[styles.input, { color: colors.text, fontSize: 13 * textScale }]}
+                placeholder="Paste your Hardcover API token..."
+                placeholderTextColor={colors.textMuted}
+                value={inputHardcoverToken}
+                onChangeText={(text) => {
+                  setCustomHardcoverToken(text);
+                  setHardcoverTestResult(null);
+                }}
+                secureTextEntry={!showHardcoverToken}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <Pressable
+                style={styles.eyeBtn}
+                onPress={() => setShowHardcoverToken(!showHardcoverToken)}>
+                <Ionicons
+                  name={showHardcoverToken ? 'eye-off-outline' : 'eye-outline'}
+                  size={Math.round(18 * buttonScale)}
+                  color={colors.textSecondary}
+                />
+              </Pressable>
+            </View>
+
+            {hardcoverQuota && (hardcoverApiToken || hardcoverQuota.dailyCount > 0) && (
+              <View
+                style={[
+                  styles.testResultBox,
+                  { backgroundColor: colors.primaryBg, marginBottom: 10 },
+                ]}>
+                <Ionicons name="speedometer-outline" size={Math.round(16 * textScale)} color={colors.primary} />
+                <Text style={[styles.testResultText, { color: colors.text, fontSize: 12 * textScale }]}>
+                  Today (this device): {hardcoverQuota.dailyCount.toLocaleString()} / {hardcoverQuota.dailyLimit.toLocaleString()} used • 60/min max
+                </Text>
+              </View>
+            )}
+
+            {hardcoverTestResult && (
+              <View
+                style={[
+                  styles.testResultBox,
+                  hardcoverTestResult.valid ? styles.testResultSuccess : styles.testResultError,
+                ]}>
+                <Ionicons
+                  name={hardcoverTestResult.valid ? 'checkmark-circle' : 'alert-circle'}
+                  size={Math.round(16 * textScale)}
+                  color={hardcoverTestResult.valid ? '#22c55e' : '#ef4444'}
+                />
+                <Text
+                  style={[
+                    styles.testResultText,
+                    { fontSize: 12 * textScale },
+                    hardcoverTestResult.valid ? styles.testResultSuccessText : styles.testResultErrorText,
+                  ]}>
+                  {hardcoverTestResult.message}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.buttonRow}>
+              <Pressable
+                style={[styles.saveBtn, dynTypography.presetBtn, { backgroundColor: colors.primary }, isTestingHardcover && styles.btnDisabled]}
+                onPress={handleSaveHardcoverToken}
+                disabled={isTestingHardcover}>
+                {isTestingHardcover ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <>
+                    <Ionicons name="checkmark-sharp" size={Math.round(16 * buttonScale)} color="#ffffff" />
+                    <Text style={[styles.saveBtnText, dynTypography.presetBtnText]}>Verify & Save Token</Text>
+                  </>
+                )}
+              </Pressable>
+
+              {hardcoverApiToken && (
+                <Pressable
+                  style={[styles.removeBtn, dynTypography.presetBtn]}
+                  onPress={handleRemoveHardcoverToken}>
+                  <Ionicons name="trash-outline" size={Math.round(16 * buttonScale)} color="#ef4444" />
+                  <Text style={[styles.removeBtnText, dynTypography.presetBtnText]}>Remove</Text>
+                </Pressable>
+              )}
+            </View>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 14 }]} />
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>HOW TO GET YOUR HARDCOVER TOKEN</Text>
+            <View style={styles.stepList}>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>1</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Sign in at{' '}
+                  <Text
+                    style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
+                    onPress={() => void Linking.openURL('https://hardcover.app/account/api')}>
+                    hardcover.app/account/api
+                  </Text>{' '}
+                  (free account).
+                </Text>
+              </View>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>2</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Copy your <Text style={[styles.bold, { color: colors.text }]}>Hardcover API Key</Text> (you can paste it with or without &ldquo;Bearer &rdquo;).
+                </Text>
+              </View>
+              <View style={styles.stepItem}>
+                <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>3</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                  Paste it above and tap <Text style={[styles.bold, { color: colors.text }]}>Verify & Save Token</Text>.
+                </Text>
+              </View>
+            </View>
+
+            {/* 3. GOOGLE BOOKS */}
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 18 }]} />
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              GOOGLE BOOKS (BOOKS FALLBACK)
+            </Text>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+              Optional fallback for books and ISBN lookups if something is missing on Hardcover. Free key from Google Cloud Console.
             </Text>
 
             <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
@@ -3341,7 +3525,7 @@ export default function SettingsScreen() {
               <View style={styles.stepItem}>
                 <Text style={[styles.stepNumber, { backgroundColor: colors.inputBg, color: colors.primary }]}>3</Text>
                 <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
-                  Go to <Text style={[styles.bold, { color: colors.text }]}>Credentials</Text> → <Text style={[styles.bold, { color: colors.text }]}>Create Credentials</Text> → <Text style={[styles.bold, { color: colors.text }]}>API key</Text>.
+                  Tap <Text style={[styles.bold, { color: colors.text }]}>Create Credentials</Text> → <Text style={[styles.bold, { color: colors.text }]}>API key</Text>. If the Credential Type wizard appears, select <Text style={[styles.bold, { color: colors.text }]}>Public data</Text> → <Text style={[styles.bold, { color: colors.text }]}>Next</Text>.
                 </Text>
               </View>
               <View style={styles.stepItem}>
@@ -3352,7 +3536,7 @@ export default function SettingsScreen() {
               </View>
             </View>
 
-            {/* 3. METRON */}
+            {/* 4. METRON */}
             <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 18 }]} />
             <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
               METRON (COMICS)
@@ -3736,7 +3920,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 75 • Expo SDK 57
+              Version {currentAppVersion} • Build 76 • Expo SDK 57
             </Text>
           </View>
         )}

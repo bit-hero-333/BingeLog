@@ -93,6 +93,22 @@ function extractIsbn(
   return match?.identifier;
 }
 
+const COMIC_CATEGORY_PATTERNS = [
+  'comics',
+  'graphic novels',
+  'graphic novel',
+  'manga',
+  'comic books',
+];
+
+export function isGoogleBookComicCategory(categories: string[]): boolean {
+  if (!Array.isArray(categories) || categories.length === 0) return false;
+  return categories.some((cat) => {
+    const lower = cat.toLowerCase();
+    return COMIC_CATEGORY_PATTERNS.some((pat) => lower.includes(pat));
+  });
+}
+
 function normalizeVolume(raw: RawGoogleBookVolume): GoogleBookItem {
   const info = raw.volumeInfo || {};
   const publishedDate = info.publishedDate || undefined;
@@ -228,13 +244,16 @@ export const GoogleBooksService = {
 
   /**
    * Search Google Books volumes by title, author, or ISBN.
+   * Sets printType=books and filters out Comics/Graphic Novels/Manga categories by default
+   * so comics stay cleanly separated inside Metron.
    */
   async searchBooks(
     query: string,
     apiKey: string,
     startIndex: number = 0,
     maxResults: number = 20,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    excludeComics: boolean = true
   ): Promise<GoogleBookSearchResult> {
     const trimmedQuery = query.trim();
     const trimmedKey = apiKey.trim();
@@ -245,6 +264,7 @@ export const GoogleBooksService = {
     const clampedMax = Math.max(1, Math.min(40, maxResults));
     const url =
       `${GOOGLE_BOOKS_BASE_URL}?q=${encodeURIComponent(trimmedQuery)}` +
+      `&printType=books` +
       `&startIndex=${Math.max(0, startIndex)}` +
       `&maxResults=${clampedMax}` +
       `&key=${encodeURIComponent(trimmedKey)}`;
@@ -260,9 +280,14 @@ export const GoogleBooksService = {
     };
 
     const rawItems = Array.isArray(data.items) ? data.items : [];
+    const normalized = rawItems.map(normalizeVolume).filter((b) => Boolean(b.id));
+    const filtered = excludeComics
+      ? normalized.filter((b) => !isGoogleBookComicCategory(b.categories))
+      : normalized;
+
     return {
-      items: rawItems.map(normalizeVolume).filter((b) => Boolean(b.id)),
-      totalItems: typeof data.totalItems === 'number' ? data.totalItems : rawItems.length,
+      items: filtered,
+      totalItems: typeof data.totalItems === 'number' ? data.totalItems : filtered.length,
     };
   },
 

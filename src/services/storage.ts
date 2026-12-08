@@ -49,6 +49,7 @@ interface ChunkManifest {
 
 const STORAGE_KEYS = {
   API_KEY: '@pmt_tmdb_api_key',
+  HARDCOVER_API_TOKEN: '@pmt_hardcover_api_token',
   GOOGLE_BOOKS_API_KEY: '@pmt_google_books_api_key',
   METRON_API_TOKEN: '@pmt_metron_api_token',
   TRACKED_ITEMS: '@pmt_tracked_items',
@@ -368,6 +369,36 @@ export const StorageService = {
       return true;
     } catch (e) {
       console.error('Failed to remove Metron API token', e);
+      return false;
+    }
+  },
+
+  async getHardcoverApiToken(): Promise<string | null> {
+    try {
+      return await AsyncStorage.getItem(STORAGE_KEYS.HARDCOVER_API_TOKEN);
+    } catch (e) {
+      console.error('Failed to get Hardcover API token from storage', e);
+      return null;
+    }
+  },
+
+  async saveHardcoverApiToken(token: string): Promise<boolean> {
+    try {
+      const cleaned = token.trim().replace(/^Bearer\s+/i, '').trim();
+      await AsyncStorage.setItem(STORAGE_KEYS.HARDCOVER_API_TOKEN, cleaned);
+      return true;
+    } catch (e) {
+      console.error('Failed to save Hardcover API token to storage', e);
+      return false;
+    }
+  },
+
+  async removeHardcoverApiToken(): Promise<boolean> {
+    try {
+      await AsyncStorage.removeItem(STORAGE_KEYS.HARDCOVER_API_TOKEN);
+      return true;
+    } catch (e) {
+      console.error('Failed to remove Hardcover API token', e);
       return false;
     }
   },
