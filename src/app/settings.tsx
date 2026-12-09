@@ -35,6 +35,7 @@ import {
   isDynamicThemeSupported,
   getThemePresetMeta,
 } from '@/constants/theme';
+import { CC_BY_SA_4_LEGAL_CODE } from '@/constants/ccBySa4License';
 import {
   DensityPreset,
   ElementScale,
@@ -3875,7 +3876,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 79 • Expo SDK 57
+              Version {currentAppVersion} • Build 80 • Expo SDK 57
             </Text>
           </View>
         )}
@@ -4145,49 +4146,30 @@ export default function SettingsScreen() {
               </Pressable>
             </View>
             <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-              <Text selectable style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>
-                Creative Commons Attribution-ShareAlike 4.0 International
+              <Text selectable style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
+                {CC_BY_SA_4_LEGAL_CODE}
               </Text>
-              <Text selectable style={{ color: colors.textSecondary, fontSize: 12.5, lineHeight: 19 }}>
-                Comic metadata and cover images displayed in BingeLog are sourced from the Metron Project unmodified under CC BY-SA 4.0. BingeLog&apos;s own source code is licensed separately under the MIT License.
-              </Text>
-              <View style={{ gap: 4 }}>
-                <Text selectable style={{ color: colors.text, fontSize: 12.5, fontWeight: '700' }}>
-                  You are free to:
-                </Text>
-                <Text selectable style={{ color: colors.textSecondary, fontSize: 12.5, lineHeight: 19 }}>
-                  Share — copy and redistribute the material in any medium or format.{'\n'}Adapt — remix, transform, and build upon the material for any purpose.
-                </Text>
-              </View>
-              <View style={{ gap: 4 }}>
-                <Text selectable style={{ color: colors.text, fontSize: 12.5, fontWeight: '700' }}>
-                  Under the following terms:
-                </Text>
-                <Text selectable style={{ color: colors.textSecondary, fontSize: 12.5, lineHeight: 19 }}>
-                  Attribution — You must give appropriate credit, provide a link to the license, and indicate if changes were made, without suggesting endorsement.{'\n'}ShareAlike — If you remix, transform, or build upon the material, you must distribute your contributions under the same license.{'\n'}No additional restrictions — You may not apply legal terms or technological measures that legally restrict others from doing anything the license permits.
-                </Text>
-              </View>
               <View style={{ borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: 12, gap: 8 }}>
                 <Pressable
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
                   onPress={() => {
                     triggerHaptic('selection');
-                    void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/');
+                    void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/legalcode.en');
                   }}>
                   <Ionicons name="open-outline" size={14} color={colors.primary} />
                   <Text style={{ color: colors.primary, fontSize: 12.5, fontWeight: '700', textDecorationLine: 'underline' }}>
-                    View License Deed (creativecommons.org/licenses/by-sa/4.0)
+                    Official Legal Code
                   </Text>
                 </Pressable>
                 <Pressable
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
                   onPress={() => {
                     triggerHaptic('selection');
-                    void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/legalcode');
+                    void Linking.openURL('https://creativecommons.org/legal-code-errata/');
                   }}>
                   <Ionicons name="open-outline" size={14} color={colors.primary} />
                   <Text style={{ color: colors.primary, fontSize: 12.5, fontWeight: '700', textDecorationLine: 'underline' }}>
-                    Read Full Legal Code
+                    Legal Code Errata
                   </Text>
                 </Pressable>
               </View>
