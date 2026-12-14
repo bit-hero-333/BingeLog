@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { MediaType } from '@/types/media';
 
 export type InsightCategory =
   | 'time_pace'
@@ -641,7 +642,7 @@ export const INSIGHT_WIDGET_CATALOG: InsightWidgetDefinition[] = Object.values(I
 export interface DrillDownContributingItem {
   id: number;
   title: string;
-  mediaType: 'movie' | 'tv';
+  mediaType: MediaType;
   posterPath: string | null;
   releaseYear?: string;
   status: string;

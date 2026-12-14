@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
 import {
   TrackedItem,
+  MediaType,
   SizingConfig,
   DEFAULT_SIZING_CONFIG,
   DateFormatOption,
@@ -16,6 +17,7 @@ import {
   ProviderDisplayStrategy,
   StreamingRegionStrategy,
 } from '@/types/media';
+import { isValidMediaType } from '@/utils/mediaHelpers';
 import { ThemeMode, ThemePresetId } from '@/constants/theme';
 import { HapticIntensity } from '@/services/haptics';
 import { InsightWidgetConfig, DEFAULT_INSIGHTS_LAYOUT } from '@/types/insights';
@@ -142,7 +144,7 @@ function sanitizeTrackedItemsArray(raw: unknown): TrackedItem[] {
       Boolean(it) &&
       typeof it === 'object' &&
       typeof (it as TrackedItem).id === 'number' &&
-      ((it as TrackedItem).mediaType === 'movie' || (it as TrackedItem).mediaType === 'tv')
+      isValidMediaType((it as TrackedItem).mediaType)
   );
 }
 
@@ -585,7 +587,7 @@ export const StorageService = {
     }
   },
 
-  async removeTrackedItem(id: number, mediaType: 'movie' | 'tv'): Promise<TrackedItem[]> {
+  async removeTrackedItem(id: number, mediaType: MediaType): Promise<TrackedItem[]> {
     try {
       const existing =
         inMemoryItemsCache !== null ? inMemoryItemsCache : await this.getTrackedItems();

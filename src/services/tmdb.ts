@@ -1,6 +1,7 @@
 import {
   TMDBMediaItem,
   MediaType,
+  TmdbMediaType,
   SeasonInfo,
   EpisodeInfo,
   EpisodeDetailedInfo,
@@ -326,6 +327,9 @@ export const TMDBService = {
     size: 'w92' | 'w154' | 'w185' | 'w342' | 'w500' | 'original' = 'w342'
   ): string | null {
     if (!path) return null;
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      return path;
+    }
     return `${IMAGE_BASE_URL}/${size}${path}`;
   },
 
@@ -400,7 +404,7 @@ export const TMDBService = {
 
   async searchByType(
     query: string,
-    type: MediaType,
+    type: TmdbMediaType,
     apiKey: string,
     page: number = 1
   ): Promise<TMDBMediaItem[]> {
@@ -440,7 +444,7 @@ export const TMDBService = {
       }));
   },
 
-  async getPopular(type: MediaType, apiKey: string): Promise<TMDBMediaItem[]> {
+  async getPopular(type: TmdbMediaType, apiKey: string): Promise<TMDBMediaItem[]> {
     const endpoint = type === 'movie' ? '/movie/popular' : '/tv/popular';
     const data = await this.request<TMDBResponse<TMDBMediaItem>>(endpoint, apiKey, {
       page: 1,
@@ -454,7 +458,7 @@ export const TMDBService = {
 
   async getMediaDetails(
     id: number,
-    type: MediaType,
+    type: TmdbMediaType,
     apiKey: string,
     targetRegion: string = 'US'
   ): Promise<DetailedMediaInfo> {
@@ -861,8 +865,8 @@ export const TMDBService = {
         }),
       ]);
 
-      const movies = moviesRes.status === 'fulfilled' ? (moviesRes.value.results || []).map(m => ({ ...m, media_type: 'movie' as MediaType })) : [];
-      const tv = tvRes.status === 'fulfilled' ? (tvRes.value.results || []).map(t => ({ ...t, media_type: 'tv' as MediaType })) : [];
+      const movies = moviesRes.status === 'fulfilled' ? (moviesRes.value.results || []).map(m => ({ ...m, media_type: 'movie' as TmdbMediaType })) : [];
+      const tv = tvRes.status === 'fulfilled' ? (tvRes.value.results || []).map(t => ({ ...t, media_type: 'tv' as TmdbMediaType })) : [];
 
       const combined = [...movies, ...tv].sort((a, b) => (b.vote_count || 0) - (a.vote_count || 0)).slice(0, 20);
 
@@ -894,8 +898,8 @@ export const TMDBService = {
         }),
       ]);
 
-      const movies = moviesRes.status === 'fulfilled' ? (moviesRes.value.results || []).map(m => ({ ...m, media_type: 'movie' as MediaType })) : [];
-      const tv = tvRes.status === 'fulfilled' ? (tvRes.value.results || []).map(t => ({ ...t, media_type: 'tv' as MediaType })) : [];
+      const movies = moviesRes.status === 'fulfilled' ? (moviesRes.value.results || []).map(m => ({ ...m, media_type: 'movie' as TmdbMediaType })) : [];
+      const tv = tvRes.status === 'fulfilled' ? (tvRes.value.results || []).map(t => ({ ...t, media_type: 'tv' as TmdbMediaType })) : [];
 
       const combined = [...movies, ...tv].sort((a, b) => (b.vote_count || 0) - (a.vote_count || 0)).slice(0, 20);
 
@@ -929,7 +933,7 @@ export const TMDBService = {
       if (res.status !== 'fulfilled') continue;
       const rawList = [...(res.value.cast || []), ...(res.value.crew || [])];
       for (const item of rawList) {
-        const resolvedType: MediaType | undefined =
+        const resolvedType: TmdbMediaType | undefined =
           mediaFilter === 'tv'
             ? 'tv'
             : item.media_type === 'movie' || item.media_type === 'tv'
@@ -976,7 +980,7 @@ export const TMDBService = {
         const [moviesSettled, tvSettled] = await Promise.allSettled([moviePromise, tvPromise]);
         const movies =
           moviesSettled.status === 'fulfilled' && moviesSettled.value
-            ? (moviesSettled.value.results || []).map((m) => ({ ...m, media_type: 'movie' as MediaType }))
+            ? (moviesSettled.value.results || []).map((m) => ({ ...m, media_type: 'movie' as TmdbMediaType }))
             : [];
         const tvs = tvSettled.status === 'fulfilled' ? tvSettled.value : [];
 
@@ -1017,11 +1021,11 @@ export const TMDBService = {
 
       const movies =
         moviesRes.status === 'fulfilled' && moviesRes.value
-          ? (moviesRes.value.results || []).map((m) => ({ ...m, media_type: 'movie' as MediaType }))
+          ? (moviesRes.value.results || []).map((m) => ({ ...m, media_type: 'movie' as TmdbMediaType }))
           : [];
       const tv =
         tvRes.status === 'fulfilled' && tvRes.value
-          ? (tvRes.value.results || []).map((t) => ({ ...t, media_type: 'tv' as MediaType }))
+          ? (tvRes.value.results || []).map((t) => ({ ...t, media_type: 'tv' as TmdbMediaType }))
           : [];
 
       return deduplicateMediaItems([...movies, ...tv]).sort(
@@ -1305,7 +1309,7 @@ export const TMDBService = {
             buildParams(false)
           );
           return {
-            results: (movieRes.results || []).map((m) => ({ ...m, media_type: 'movie' as MediaType })),
+            results: (movieRes.results || []).map((m) => ({ ...m, media_type: 'movie' as TmdbMediaType })),
             totalPages: movieRes.total_pages || 1,
           };
         }
@@ -1317,7 +1321,7 @@ export const TMDBService = {
 
         const movies =
           movieSettled.status === 'fulfilled'
-            ? (movieSettled.value.results || []).map((m) => ({ ...m, media_type: 'movie' as MediaType }))
+            ? (movieSettled.value.results || []).map((m) => ({ ...m, media_type: 'movie' as TmdbMediaType }))
             : [];
         const tvs =
           tvSettled.status === 'fulfilled'
@@ -1339,7 +1343,7 @@ export const TMDBService = {
           buildParams(false)
         );
         return {
-          results: (movieRes.results || []).map((m) => ({ ...m, media_type: 'movie' as MediaType })),
+          results: (movieRes.results || []).map((m) => ({ ...m, media_type: 'movie' as TmdbMediaType })),
           totalPages: movieRes.total_pages || 1,
         };
       }
@@ -1351,7 +1355,7 @@ export const TMDBService = {
           buildParams(true)
         );
         return {
-          results: (tvRes.results || []).map((t) => ({ ...t, media_type: 'tv' as MediaType })),
+          results: (tvRes.results || []).map((t) => ({ ...t, media_type: 'tv' as TmdbMediaType })),
           totalPages: tvRes.total_pages || 1,
         };
       }
@@ -1364,11 +1368,11 @@ export const TMDBService = {
 
       const movies =
         movieSettled.status === 'fulfilled'
-          ? (movieSettled.value.results || []).map((m) => ({ ...m, media_type: 'movie' as MediaType }))
+          ? (movieSettled.value.results || []).map((m) => ({ ...m, media_type: 'movie' as TmdbMediaType }))
           : [];
       const tvs =
         tvSettled.status === 'fulfilled'
-          ? (tvSettled.value.results || []).map((t) => ({ ...t, media_type: 'tv' as MediaType }))
+          ? (tvSettled.value.results || []).map((t) => ({ ...t, media_type: 'tv' as TmdbMediaType }))
           : [];
 
       const moviePages = movieSettled.status === 'fulfilled' ? movieSettled.value.total_pages : 1;
@@ -1500,7 +1504,7 @@ export const TMDBService = {
 
   async getMediaTrailers(
     id: number,
-    type: MediaType,
+    type: TmdbMediaType,
     apiKey: string
   ): Promise<MediaTrailerInfo[]> {
     try {

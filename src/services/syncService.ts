@@ -1,5 +1,5 @@
 import LZString from 'lz-string';
-import { TrackedItem, SizingConfig, DateFormatOption } from '@/types/media';
+import { TrackedItem, MediaType, SizingConfig, DateFormatOption } from '@/types/media';
 import { HapticIntensity } from '@/services/haptics';
 import { DeletedItemsMap, pruneDeletedItemsBySize } from '@/services/storage';
 
@@ -27,7 +27,7 @@ export interface SyncPayload {
 export interface SyncManifestEntry {
   key: string;
   id: number;
-  mediaType: 'movie' | 'tv';
+  mediaType: MediaType;
   title: string;
   checksum: string;
   updatedAt: string;
@@ -273,6 +273,36 @@ export function computeItemChecksum(item: TrackedItem): string {
     er: sortedRecordEntries(item.episodeRatings),
     sr: sortedRecordEntries(item.seasonRatings),
     se: (item.seasons || []).map((sec) => [sec.seasonNumber, sec.episodes?.length || 0]),
+    ...(item.authors?.length ? { au: item.authors } : {}),
+    ...(item.narrators?.length ? { na: item.narrators } : {}),
+    ...(item.pagesRead != null ? { pr: item.pagesRead } : {}),
+    ...(item.totalPages != null ? { tpg: item.totalPages } : {}),
+    ...(item.listenedSeconds != null ? { ls: item.listenedSeconds } : {}),
+    ...(item.totalAudioSeconds != null ? { tas: item.totalAudioSeconds } : {}),
+    ...(item.editionId != null ? { eid: item.editionId } : {}),
+    ...(item.editionFormat ? { ef: item.editionFormat } : {}),
+    ...(item.isbn ? { isbn: item.isbn } : {}),
+    ...(item.seriesName ? { sn: item.seriesName } : {}),
+    ...(item.seriesPosition != null ? { sp: item.seriesPosition } : {}),
+    ...(item.seriesBooksCount != null ? { sbc: item.seriesBooksCount } : {}),
+    ...(item.publisher ? { pub: item.publisher } : {}),
+    ...(item.comicCategory ? { cc: item.comicCategory } : {}),
+    ...(item.totalIssues != null ? { ti: item.totalIssues } : {}),
+    ...(item.readIssueKeys?.length ? { rik: [...item.readIssueKeys].sort() } : {}),
+    ...(item.readIssuesHistory && Object.keys(item.readIssuesHistory).length > 0
+      ? { rih: sortedRecordEntries(item.readIssuesHistory) }
+      : {}),
+    ...(item.issueRatings && Object.keys(item.issueRatings).length > 0
+      ? { ir: sortedRecordEntries(item.issueRatings) }
+      : {}),
+    ...(item.comicVolume != null ? { cv: item.comicVolume } : {}),
+    ...(item.chaptersRead != null ? { cr: item.chaptersRead } : {}),
+    ...(item.totalChapters != null ? { tc: item.totalChapters } : {}),
+    ...(item.volumesRead != null ? { vr: item.volumesRead } : {}),
+    ...(item.totalVolumes != null ? { tvl: item.totalVolumes } : {}),
+    ...(item.mangaType ? { mt: item.mangaType } : {}),
+    ...(item.mangaStatus ? { ms: item.mangaStatus } : {}),
+    ...(item.externalUrl ? { eu: item.externalUrl } : {}),
   });
 
   return `${fnv1a32(canonical, 0x811c9dc5)}${fnv1a32(canonical, 0x9e3779b9)}`;
@@ -299,7 +329,7 @@ export function buildSyncManifestPayload(
   return {
     app: 'BingeLog',
     kind: 'manifest',
-    version: '0.40.0',
+    version: '0.41.0',
     timestamp: new Date().toISOString(),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
@@ -320,7 +350,7 @@ export function buildSyncPayload(
 ): SyncPayload {
   return {
     app: 'BingeLog',
-    version: '0.40.0',
+    version: '0.41.0',
     timestamp: new Date().toISOString(),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
@@ -797,6 +827,36 @@ export function compressPayloadForQr(payload: SyncPayload): string {
       sh: item.watchedSeasonsHistory,
       er: item.episodeRatings && Object.keys(item.episodeRatings).length > 0 ? item.episodeRatings : undefined,
       sr: item.seasonRatings && Object.keys(item.seasonRatings).length > 0 ? item.seasonRatings : undefined,
+      ...(item.authors?.length ? { au: item.authors } : {}),
+      ...(item.narrators?.length ? { na: item.narrators } : {}),
+      ...(item.pagesRead != null ? { pr: item.pagesRead } : {}),
+      ...(item.totalPages != null ? { tpg: item.totalPages } : {}),
+      ...(item.listenedSeconds != null ? { ls: item.listenedSeconds } : {}),
+      ...(item.totalAudioSeconds != null ? { tas: item.totalAudioSeconds } : {}),
+      ...(item.editionId != null ? { eid: item.editionId } : {}),
+      ...(item.editionFormat ? { ef: item.editionFormat } : {}),
+      ...(item.isbn ? { isbn: item.isbn } : {}),
+      ...(item.seriesName ? { sn: item.seriesName } : {}),
+      ...(item.seriesPosition != null ? { sp: item.seriesPosition } : {}),
+      ...(item.seriesBooksCount != null ? { sbc: item.seriesBooksCount } : {}),
+      ...(item.publisher ? { pub: item.publisher } : {}),
+      ...(item.comicCategory ? { cc: item.comicCategory } : {}),
+      ...(item.totalIssues != null ? { ti: item.totalIssues } : {}),
+      ...(item.readIssueKeys?.length ? { rik: item.readIssueKeys } : {}),
+      ...(item.readIssuesHistory && Object.keys(item.readIssuesHistory).length > 0
+        ? { rih: item.readIssuesHistory }
+        : {}),
+      ...(item.issueRatings && Object.keys(item.issueRatings).length > 0
+        ? { ir: item.issueRatings }
+        : {}),
+      ...(item.comicVolume != null ? { cv: item.comicVolume } : {}),
+      ...(item.chaptersRead != null ? { cr: item.chaptersRead } : {}),
+      ...(item.totalChapters != null ? { tc: item.totalChapters } : {}),
+      ...(item.volumesRead != null ? { vr: item.volumesRead } : {}),
+      ...(item.totalVolumes != null ? { tvl: item.totalVolumes } : {}),
+      ...(item.mangaType ? { mt: item.mangaType } : {}),
+      ...(item.mangaStatus ? { ms: item.mangaStatus } : {}),
+      ...(item.externalUrl ? { eu: item.externalUrl } : {}),
     })),
     ...(payload.deletedItems && Object.keys(payload.deletedItems).length > 0
       ? { del: payload.deletedItems }
@@ -850,11 +910,37 @@ export function decompressQrPayload(compressedStr: string): SyncPayload | null {
         watchedSeasonsHistory: (item as any).sh,
         episodeRatings: (item as any).er,
         seasonRatings: (item as any).sr,
+        ...(Array.isArray((item as any).au) ? { authors: (item as any).au } : {}),
+        ...(Array.isArray((item as any).na) ? { narrators: (item as any).na } : {}),
+        ...((item as any).pr != null ? { pagesRead: (item as any).pr } : {}),
+        ...((item as any).tpg != null ? { totalPages: (item as any).tpg } : {}),
+        ...((item as any).ls != null ? { listenedSeconds: (item as any).ls } : {}),
+        ...((item as any).tas != null ? { totalAudioSeconds: (item as any).tas } : {}),
+        ...((item as any).eid != null ? { editionId: (item as any).eid } : {}),
+        ...((item as any).ef ? { editionFormat: (item as any).ef } : {}),
+        ...((item as any).isbn ? { isbn: (item as any).isbn } : {}),
+        ...((item as any).sn ? { seriesName: (item as any).sn } : {}),
+        ...((item as any).sp != null ? { seriesPosition: (item as any).sp } : {}),
+        ...((item as any).sbc != null ? { seriesBooksCount: (item as any).sbc } : {}),
+        ...((item as any).pub ? { publisher: (item as any).pub } : {}),
+        ...((item as any).cc ? { comicCategory: (item as any).cc } : {}),
+        ...((item as any).ti != null ? { totalIssues: (item as any).ti } : {}),
+        ...(Array.isArray((item as any).rik) ? { readIssueKeys: (item as any).rik } : {}),
+        ...((item as any).rih ? { readIssuesHistory: (item as any).rih } : {}),
+        ...((item as any).ir ? { issueRatings: (item as any).ir } : {}),
+        ...((item as any).cv != null ? { comicVolume: (item as any).cv } : {}),
+        ...((item as any).cr != null ? { chaptersRead: (item as any).cr } : {}),
+        ...((item as any).tc != null ? { totalChapters: (item as any).tc } : {}),
+        ...((item as any).vr != null ? { volumesRead: (item as any).vr } : {}),
+        ...((item as any).tvl != null ? { totalVolumes: (item as any).tvl } : {}),
+        ...((item as any).mt ? { mangaType: (item as any).mt } : {}),
+        ...((item as any).ms ? { mangaStatus: (item as any).ms } : {}),
+        ...((item as any).eu ? { externalUrl: (item as any).eu } : {}),
       }));
 
       return {
         app: 'BingeLog',
-        version: '0.40.0',
+        version: '0.41.0',
         timestamp: raw.t || new Date().toISOString(),
         deviceLabel: raw.d,
         itemCount: trackedItems.length,

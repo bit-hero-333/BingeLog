@@ -3,8 +3,8 @@ import { View, Text, StyleSheet, Pressable, StyleProp, ViewStyle } from 'react-n
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { TMDBMediaItem, TrackedItem, STATUS_CONFIG, MediaType } from '@/types/media';
-import { TMDBService } from '@/services/tmdb';
 import { formatDateDisplay, getRelativeTime, formatRuntime, getCountdownInfo } from '@/utils/date';
+import { getMediaCoverUrl, getMediaProgressSummary, getStatusLabel, MEDIA_TYPE_META } from '@/utils/mediaHelpers';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
 import { getTextScale, getHeaderScale, getPosterScale, getCardScale, getRatingScale } from '@/utils/sizing';
@@ -53,7 +53,7 @@ export function MediaCard({
     : (item as TMDBMediaItem).vote_average;
 
   const currentTracked = trackedRecord || (isTrackedItem ? (item as TrackedItem) : undefined);
-  const posterUrl = TMDBService.getImageUrl(posterPath, 'w342');
+  const posterUrl = getMediaCoverUrl(posterPath, 'w342');
 
   const isDualStatus = Boolean(
     currentTracked &&
@@ -139,14 +139,20 @@ export function MediaCard({
           />
         ) : (
           <View style={[styles.poster, styles.posterFallback, { backgroundColor: colors.inputBg }]}>
-            <Ionicons name="film-outline" size={32 * textScale} color={colors.textMuted} />
+            <Ionicons
+              name={MEDIA_TYPE_META[mediaType]?.iconName || 'film-outline'}
+              size={32 * textScale}
+              color={colors.textMuted}
+            />
             <Text style={[styles.noPosterText, { color: colors.textMuted, fontSize: 10 * textScale }]}>No Poster</Text>
           </View>
         )}
 
         {/* Media type badge */}
         <View style={styles.mediaTypeBadge}>
-          <Text style={[styles.mediaTypeText, { fontSize: 9 * textScale }]}>{mediaType.toUpperCase()}</Text>
+          <Text style={[styles.mediaTypeText, { fontSize: 9 * textScale }]}>
+            {(MEDIA_TYPE_META[mediaType]?.shortLabel || mediaType).toUpperCase()}
+          </Text>
         </View>
 
         {/* Countdown Badge on Poster */}
@@ -199,7 +205,7 @@ export function MediaCard({
             </View>
           )}
 
-          {/* TV Episodes / Movie Runtime info */}
+          {/* Media format progress chip */}
           {currentTracked ? (
             mediaType === 'tv' ? (
               <View style={[styles.progressChip, { backgroundColor: colors.primaryBg }]}>
@@ -209,14 +215,31 @@ export function MediaCard({
                   {currentTracked.totalEpisodes ? `/${currentTracked.totalEpisodes}` : ''}
                 </Text>
               </View>
-            ) : currentTracked.runtimeMinutes ? (
-              <View style={[styles.progressChip, { backgroundColor: colors.primaryBg }]}>
-                <Ionicons name="time-outline" size={11 * textScale} color={colors.primary} />
-                <Text style={[styles.progressChipText, { color: colors.primary, fontSize: 11 * textScale }]}>
-                  {formatRuntime(currentTracked.runtimeMinutes)}
-                </Text>
-              </View>
-            ) : null
+            ) : mediaType === 'movie' ? (
+              currentTracked.runtimeMinutes ? (
+                <View style={[styles.progressChip, { backgroundColor: colors.primaryBg }]}>
+                  <Ionicons name="time-outline" size={11 * textScale} color={colors.primary} />
+                  <Text style={[styles.progressChipText, { color: colors.primary, fontSize: 11 * textScale }]}>
+                    {formatRuntime(currentTracked.runtimeMinutes)}
+                  </Text>
+                </View>
+              ) : null
+            ) : (() => {
+              const summary = getMediaProgressSummary(currentTracked);
+              if (!summary) return null;
+              return (
+                <View style={[styles.progressChip, { backgroundColor: colors.primaryBg }]}>
+                  <Ionicons
+                    name={MEDIA_TYPE_META[mediaType]?.iconName || 'bookmark-outline'}
+                    size={11 * textScale}
+                    color={colors.primary}
+                  />
+                  <Text style={[styles.progressChipText, { color: colors.primary, fontSize: 11 * textScale }]}>
+                    {summary}
+                  </Text>
+                </View>
+              );
+            })()
           ) : null}
 
           {voteAverage ? (
@@ -271,7 +294,7 @@ export function MediaCard({
                         styles.statusTagText,
                         { color: statusConfig?.color || '#3b82f6', fontSize: 11 * textScale },
                       ]}>
-                      {statusConfig?.shortLabel}
+                      {getStatusLabel(currentTracked.status, mediaType, { short: true })}
                     </Text>
                   </>
                 )}

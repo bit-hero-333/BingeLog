@@ -13,6 +13,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
+import { MediaType, TrackedItem } from '@/types/media';
 import {
   AchievementsEngine,
 } from '@/services/achievementsEngine';
@@ -27,7 +28,6 @@ import { AchievementDetailModal } from '@/components/AchievementDetailModal';
 import { TierRoadmapModal } from '@/components/TierRoadmapModal';
 import { MetallicAchievementBadge } from '@/components/MetallicAchievementBadge';
 import { TrackModal } from '@/components/TrackModal';
-import { TrackedItem } from '@/types/media';
 import { getTextScale, getHeaderScale, getAchievementScale } from '@/utils/sizing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -109,7 +109,7 @@ export default function AchievementsScreen() {
     setSelectedAchievement(item);
   };
 
-  const handleSelectMediaFromDetail = (mediaId: number, mediaType: 'movie' | 'tv') => {
+  const handleSelectMediaFromDetail = (mediaId: number, mediaType: MediaType) => {
     const found = trackedItems.find((i) => i.id === mediaId && i.mediaType === mediaType);
     if (found) {
       setSelectedTrackItem(found);

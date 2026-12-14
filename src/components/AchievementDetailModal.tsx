@@ -20,13 +20,14 @@ import {
   EarnedTier,
 } from '@/types/achievements';
 import { TMDBService } from '@/services/tmdb';
+import { MediaType } from '@/types/media';
 import { getTextScale, getHeaderScale } from '@/utils/sizing';
 
 interface AchievementDetailModalProps {
   visible: boolean;
   achievement: AchievementProgress | null;
   onClose: () => void;
-  onSelectMedia?: (mediaId: number, mediaType: 'movie' | 'tv') => void;
+  onSelectMedia?: (mediaId: number, mediaType: MediaType) => void;
 }
 
 export function AchievementDetailModal({

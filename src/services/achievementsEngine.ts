@@ -3,6 +3,7 @@ import { TrackedItem, TMDB_GENRE_MAP } from '@/types/media';
 import { getCountryName } from '@/utils/country';
 import { StorageService } from '@/services/storage';
 import { TMDBService } from '@/services/tmdb';
+import { isTmdbMediaType } from '@/utils/mediaHelpers';
 import { computeCompleteShowRating } from '@/utils/ratings';
 import {
   AchievementDefinition,
@@ -1105,7 +1106,7 @@ export const AchievementsEngine = {
     const nowIso = new Date().toISOString();
 
     // Retroactively ensure originCountry is resolved for all items from TMDB
-    const itemsMissingOrigin = items.filter((i) => !i.originCountry);
+    const itemsMissingOrigin = items.filter((i) => isTmdbMediaType(i.mediaType) && !i.originCountry);
     if (itemsMissingOrigin.length > 0) {
       try {
         const apiKey = await StorageService.getApiKey();
@@ -1113,6 +1114,7 @@ export const AchievementsEngine = {
           let updatedAny = false;
           await Promise.all(
             itemsMissingOrigin.map(async (item) => {
+              if (!isTmdbMediaType(item.mediaType)) return;
               try {
                 const details = await TMDBService.getMediaDetails(item.id, item.mediaType, apiKey);
                 if (details.originCountry) {

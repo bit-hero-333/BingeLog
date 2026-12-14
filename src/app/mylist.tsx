@@ -22,6 +22,7 @@ import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { TrackedItem, MediaType } from '@/types/media';
 import { TMDBService } from '@/services/tmdb';
+import { isTmdbMediaType } from '@/utils/mediaHelpers';
 import { MediaCard } from '@/components/MediaCard';
 import { MediaPosterGridCard } from '@/components/MediaPosterGridCard';
 import { ReleaseCalendarModal } from '@/components/ReleaseCalendarModal';
@@ -328,12 +329,13 @@ export default function MyListScreen() {
     setRefreshBanner(null);
 
     try {
-      // Find active titles that need sync
+      // Find active TMDB titles that need sync
       const activeTitles = trackedItems.filter(
         (i) =>
-          i.status === 'watching' ||
-          i.status === 'plan_to_watch' ||
-          (i.status === 'completed' && Boolean(i.isAlsoPlanned))
+          isTmdbMediaType(i.mediaType) &&
+          (i.status === 'watching' ||
+            i.status === 'plan_to_watch' ||
+            (i.status === 'completed' && Boolean(i.isAlsoPlanned)))
       );
 
       if (activeTitles.length === 0) {
@@ -344,6 +346,7 @@ export default function MyListScreen() {
 
       const updatedItems: TrackedItem[] = [];
       for (const item of activeTitles) {
+        if (!isTmdbMediaType(item.mediaType)) continue;
         try {
           const details = await TMDBService.getMediaDetails(item.id, item.mediaType, apiKey, selectedRegion);
           const updated: TrackedItem = {

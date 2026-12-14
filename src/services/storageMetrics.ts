@@ -8,6 +8,7 @@ import { DeletedItemsMap } from '@/services/storage';
 import { HardcoverService } from '@/services/hardcover';
 import { MetronService } from '@/services/metron';
 import { MangaUpdatesService } from '@/services/mangaUpdates';
+import { isValidMediaType } from '@/utils/mediaHelpers';
 
 export interface StorageMetrics {
   deviceTotalBytes: number;
@@ -191,7 +192,7 @@ export async function exportWatchlistBackup(
   try {
     const backup: BackupData = {
       app: 'BingeLog',
-      version: '0.40.0',
+      version: '0.41.0',
       exportedAt: new Date().toISOString(),
       itemCount: trackedItems.length,
       trackedItems,
@@ -324,13 +325,13 @@ export async function pickAndParseBackupFile(): Promise<{
 
     // Sanitize items: ensure id and mediaType exist
     const validItems = items.filter(
-      (it) => it && typeof it.id === 'number' && (it.mediaType === 'movie' || it.mediaType === 'tv')
+      (it) => it && typeof it.id === 'number' && isValidMediaType(it.mediaType)
     );
 
     if (validItems.length === 0) {
       return {
         success: false,
-        error: 'Found items, but none matched valid movie or TV show structures.',
+        error: 'Found items, but none matched valid media tracking structures.',
       };
     }
 

@@ -3,6 +3,7 @@ import { StorageService, DeletedItemsMap } from '@/services/storage';
 import { HapticsService, HapticIntensity } from '@/services/haptics';
 import { NotificationService } from '@/services/notifications';
 import { TMDBService } from '@/services/tmdb';
+import { getConfiguredMediaTypes, isTmdbMediaType } from '@/utils/mediaHelpers';
 import {
   TrackedItem,
   MediaType,
@@ -52,6 +53,8 @@ interface MediaContextType {
   removeMetronApiToken: () => Promise<boolean>;
   mangaUpdatesEnabled: boolean;
   setMangaUpdatesEnabled: (enabled: boolean) => Promise<boolean>;
+  configuredMediaTypes: MediaType[];
+  hasAnyConfiguredProvider: boolean;
   trackedItems: TrackedItem[];
   deletedItems: DeletedItemsMap;
   isLoadingStorage: boolean;
@@ -405,7 +408,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
 
           // Auto-refresh missing genres for tracked library items
           const missingGenresCount = activeItems.filter(
-            (i) => !i.genres || i.genres.length === 0
+            (i) => isTmdbMediaType(i.mediaType) && (!i.genres || i.genres.length === 0)
           ).length;
 
           if (missingGenresCount > 0) {
@@ -413,7 +416,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
               const updatedBatch: TrackedItem[] = [];
               for (let i = 0; i < activeItems.length; i++) {
                 const item = activeItems[i];
-                if (!item.genres || item.genres.length === 0) {
+                if (isTmdbMediaType(item.mediaType) && (!item.genres || item.genres.length === 0)) {
                   try {
                     const details = await TMDBService.getMediaDetails(item.id, item.mediaType, savedKey);
                     if (details.genres && details.genres.length > 0) {
@@ -445,14 +448,16 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
           }
 
           // Auto-refresh missing origin countries for tracked library items
-          const missingOriginCount = activeItems.filter((i) => !i.originCountry).length;
+          const missingOriginCount = activeItems.filter(
+            (i) => isTmdbMediaType(i.mediaType) && !i.originCountry
+          ).length;
 
           if (missingOriginCount > 0) {
             try {
               const updatedBatch: TrackedItem[] = [];
               for (let i = 0; i < activeItems.length; i++) {
                 const item = activeItems[i];
-                if (!item.originCountry) {
+                if (isTmdbMediaType(item.mediaType) && !item.originCountry) {
                   try {
                     const details = await TMDBService.getMediaDetails(item.id, item.mediaType, savedKey);
                     if (details.originCountry) {
@@ -1167,6 +1172,19 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
     };
   }, [trackedItems]);
 
+  const configuredMediaTypes = useMemo(
+    () =>
+      getConfiguredMediaTypes({
+        apiKey,
+        hardcoverApiToken,
+        metronApiToken,
+        mangaUpdatesEnabled,
+      }),
+    [apiKey, hardcoverApiToken, metronApiToken, mangaUpdatesEnabled]
+  );
+
+  const hasAnyConfiguredProvider = configuredMediaTypes.length > 0;
+
   return (
     <MediaContext.Provider
       value={{
@@ -1181,6 +1199,8 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         removeMetronApiToken,
         mangaUpdatesEnabled,
         setMangaUpdatesEnabled,
+        configuredMediaTypes,
+        hasAnyConfiguredProvider,
         trackedItems,
         deletedItems,
         isLoadingStorage,

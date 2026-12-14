@@ -39,6 +39,7 @@ import {
   MediaTrailerInfo,
 } from '@/types/media';
 import { TMDBService } from '@/services/tmdb';
+import { isTmdbMediaType } from '@/utils/mediaHelpers';
 import { getCachedTrailers, saveCachedTrailers } from '@/services/trailerCache';
 import { useMedia } from '@/context/MediaContext';
 import {
@@ -273,7 +274,9 @@ function TrackModalFormContent({
       (item as TMDBMediaItem).runtime ??
       null
   );
-  const [isLoadingDetails, setIsLoadingDetails] = useState(Boolean(apiKey));
+  const [isLoadingDetails, setIsLoadingDetails] = useState(
+    Boolean(apiKey && isTmdbMediaType(mediaType))
+  );
   const [trailers, setTrailers] = useState<MediaTrailerInfo[]>([]);
   const [isLoadingTrailers, setIsLoadingTrailers] = useState<boolean>(false);
 
@@ -476,7 +479,7 @@ function TrackModalFormContent({
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
   const handleSyncTMDB = async () => {
-    if (!apiKey || isSyncing) return;
+    if (!apiKey || isSyncing || !isTmdbMediaType(mediaType)) return;
     setIsSyncing(true);
     setSyncFeedback(null);
     try {
@@ -626,7 +629,7 @@ function TrackModalFormContent({
   // Fetch full TV/Movie details from TMDB
   useEffect(() => {
     let isMounted = true;
-    if (apiKey) {
+    if (apiKey && isTmdbMediaType(mediaType)) {
       TMDBService.getMediaDetails(id, mediaType, apiKey, selectedRegion)
         .then((details) => {
           if (!isMounted) return;
@@ -647,12 +650,13 @@ function TrackModalFormContent({
 
   // Opt-in Trailers fetch & local cache (never calls TMDB unless showTrailers is ON)
   useEffect(() => {
-    if (!showTrailers || !apiKey) {
+    if (!showTrailers || !apiKey || !isTmdbMediaType(mediaType)) {
       return;
     }
+    const tmdbType = mediaType;
     let isMounted = true;
     async function loadTrailers() {
-      const cached = await getCachedTrailers(mediaType, id);
+      const cached = await getCachedTrailers(tmdbType, id);
       if (!isMounted) return;
       if (cached !== null) {
         setTrailers(cached);
@@ -660,10 +664,10 @@ function TrackModalFormContent({
       }
       setIsLoadingTrailers(true);
       try {
-        const fetched = await TMDBService.getMediaTrailers(id, mediaType, apiKey!);
+        const fetched = await TMDBService.getMediaTrailers(id, tmdbType, apiKey!);
         if (!isMounted) return;
         setTrailers(fetched);
-        await saveCachedTrailers(mediaType, id, fetched);
+        await saveCachedTrailers(tmdbType, id, fetched);
       } finally {
         if (isMounted) setIsLoadingTrailers(false);
       }

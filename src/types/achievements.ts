@@ -1,3 +1,5 @@
+import { MediaType } from '@/types/media';
+
 export type AchievementTier =
   | 'locked'
   | 'bronze'
@@ -121,7 +123,7 @@ export interface AchievementDefinition {
 
 export interface ContributingMediaItem {
   id: number;
-  mediaType: 'movie' | 'tv';
+  mediaType: MediaType;
   title: string;
   posterPath: string | null;
   releaseYear?: string;

@@ -1,4 +1,6 @@
-export type MediaType = 'movie' | 'tv';
+export type TmdbMediaType = 'movie' | 'tv';
+export type MediaType = 'movie' | 'tv' | 'book' | 'audiobook' | 'comic' | 'manga';
+export type MediaProviderId = 'tmdb' | 'hardcover' | 'metron' | 'mangaupdates';
 
 export type MediaStatus = 'watching' | 'plan_to_watch' | 'completed' | 'on_hold' | 'dropped';
 
@@ -153,7 +155,7 @@ export interface TMDBMediaItem {
   vote_average: number;
   vote_count: number;
   overview: string;
-  media_type?: MediaType;
+  media_type?: TmdbMediaType;
   genre_ids?: number[];
   runtime?: number;
   number_of_episodes?: number;
@@ -195,6 +197,40 @@ export interface TrackedItem {
   runtimeMinutes?: number | null;
   minutesWatched?: number | null;
   secondsWatched?: number | null;
+
+  // Book & Audiobook Tracking Fields (Hardcover)
+  authors?: string[];
+  narrators?: string[];
+  pagesRead?: number | null;
+  totalPages?: number | null;
+  listenedSeconds?: number | null;
+  totalAudioSeconds?: number | null;
+  editionId?: number | null;
+  editionFormat?: string;
+  isbn?: string;
+  seriesName?: string;
+  seriesPosition?: number | null;
+  seriesBooksCount?: number | null;
+
+  // Comic Tracking Fields (Metron)
+  publisher?: string;
+  comicCategory?: 'single_issue' | 'collected' | 'one_shot';
+  totalIssues?: number | null;
+  readIssueKeys?: string[]; // Issue IDs or numbers checked off
+  readIssuesHistory?: Record<string, WatchedHistoryRecord>;
+  issueRatings?: Record<string, number>; // Issue key -> integer 1 to 10
+  comicVolume?: number | null;
+
+  // Manga Tracking Fields (MangaUpdates)
+  chaptersRead?: number | null;
+  totalChapters?: number | null;
+  volumesRead?: number | null;
+  totalVolumes?: number | null;
+  mangaType?: string; // Manga, Manhwa, Manhua, One-shot, etc.
+  mangaStatus?: string; // e.g. "116 Volumes (Ongoing)"
+
+  // Canonical external source page URL (e.g. MangaUpdates / Hardcover / Metron link)
+  externalUrl?: string;
 
   // Rich Details
   tagline?: string;
@@ -448,7 +484,7 @@ export type DiscoverSortOption =
   | 'vote_average.desc';
 
 export interface MultiDiscoverFilter {
-  mediaType: 'all' | 'movie' | 'tv';
+  mediaType: 'all' | TmdbMediaType;
   releaseWindow: DiscoverReleaseWindow;
   providerScope: 'none' | 'subscribed' | 'region' | 'worldwide';
   selectedProviders: number[];

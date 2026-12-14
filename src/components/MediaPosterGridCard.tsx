@@ -3,8 +3,8 @@ import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { TrackedItem, STATUS_CONFIG } from '@/types/media';
-import { TMDBService } from '@/services/tmdb';
-import { formatRuntime, getCountdownInfo } from '@/utils/date';
+import { getCountdownInfo } from '@/utils/date';
+import { getMediaCoverUrl, getMediaProgressSummary, MEDIA_TYPE_META } from '@/utils/mediaHelpers';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
 import { getTextScale, getRatingScale, getCardScale } from '@/utils/sizing';
@@ -23,7 +23,7 @@ export function MediaPosterGridCard({ item, width, onPress }: MediaPosterGridCar
   const ratingScale = getRatingScale(sizingConfig?.ratingSize);
   const cardScale = getCardScale(sizingConfig?.cardSize);
   const posterHeight = Math.round(width * 1.5);
-  const posterUrl = TMDBService.getImageUrl(item.posterPath, 'w342');
+  const posterUrl = getMediaCoverUrl(item.posterPath, 'w342');
   const statusConfig = STATUS_CONFIG[item.status];
   const isDualStatus = Boolean(
     item.status === 'completed' && item.isAlsoPlanned
@@ -52,15 +52,8 @@ export function MediaPosterGridCard({ item, width, onPress }: MediaPosterGridCar
     if (countdown) {
       return countdown.formattedCountdown;
     }
-    if (item.mediaType === 'tv') {
-      const watched = item.currentProgress || 0;
-      return item.totalEpisodes ? `Ep ${watched}/${item.totalEpisodes}` : `Ep ${watched}`;
-    }
-    if (item.runtimeMinutes) {
-      return formatRuntime(item.runtimeMinutes);
-    }
-    return '';
-  }, [countdown, item.mediaType, item.currentProgress, item.totalEpisodes, item.runtimeMinutes]);
+    return getMediaProgressSummary(item);
+  }, [countdown, item]);
 
   return (
     <Pressable
@@ -92,14 +85,18 @@ export function MediaPosterGridCard({ item, width, onPress }: MediaPosterGridCar
           />
         ) : (
           <View style={[styles.poster, styles.posterFallback, { backgroundColor: colors.inputBg }]}>
-            <Ionicons name="film-outline" size={26 * textScale} color={colors.textMuted} />
+            <Ionicons
+              name={MEDIA_TYPE_META[item.mediaType]?.iconName || 'film-outline'}
+              size={26 * textScale}
+              color={colors.textMuted}
+            />
           </View>
         )}
 
         {/* Top-left media type badge */}
         <View style={styles.mediaTypeBadge}>
           <Text style={[styles.mediaTypeText, { fontSize: Math.max(8, Math.round(8.5 * textScale)) }]}>
-            {item.mediaType.toUpperCase()}
+            {(MEDIA_TYPE_META[item.mediaType]?.shortLabel || item.mediaType).toUpperCase()}
           </Text>
         </View>
 
