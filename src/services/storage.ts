@@ -51,6 +51,7 @@ const STORAGE_KEYS = {
   API_KEY: '@pmt_tmdb_api_key',
   HARDCOVER_API_TOKEN: '@pmt_hardcover_api_token',
   METRON_API_TOKEN: '@pmt_metron_api_token',
+  MANGAUPDATES_ENABLED: '@pmt_mangaupdates_enabled',
   TRACKED_ITEMS: '@pmt_tracked_items',
   TRACKED_ITEMS_MANIFEST: '@pmt_tracked_items_manifest',
   TRACKED_ITEMS_CHUNK_PREFIX: '@pmt_tracked_items_chunk_',
@@ -369,6 +370,26 @@ export const StorageService = {
       return true;
     } catch (e) {
       console.error('Failed to remove Hardcover API token', e);
+      return false;
+    }
+  },
+
+  async getMangaUpdatesEnabled(): Promise<boolean> {
+    try {
+      const val = await AsyncStorage.getItem(STORAGE_KEYS.MANGAUPDATES_ENABLED);
+      return val === 'true';
+    } catch (e) {
+      console.error('Failed to get MangaUpdates enabled state from storage', e);
+      return false;
+    }
+  },
+
+  async saveMangaUpdatesEnabled(enabled: boolean): Promise<boolean> {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.MANGAUPDATES_ENABLED, enabled ? 'true' : 'false');
+      return true;
+    } catch (e) {
+      console.error('Failed to save MangaUpdates enabled state to storage', e);
       return false;
     }
   },

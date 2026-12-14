@@ -2,12 +2,12 @@
 
 > **Disclosure:** This project was developed with heavy AI assistance ~~and is mainly public so I can benefit from GitHub's free Actions runners for automated APK builds.~~ No warranty, no tech support, use at your own risk.
 
-Wanted a clean, local-first Android app to track movies, TV shows, anime, books, audiobooks, and comics without needing to sign up for accounts, deal with bloated social feeds, or rely on external cloud services? Well, here is **BingeLog**.
+Wanted a clean, local-first Android app to track movies, TV shows, anime, books, audiobooks, comics, and manga without needing to sign up for accounts, deal with bloated social feeds, or rely on external cloud services? Well, here is **BingeLog**.
 
-You install the APK, add your own [TMDB](https://www.themoviedb.org/) (and optionally [Hardcover](https://hardcover.app/) / [Metron](https://metron.cloud/)) API credentials in **Settings**, and start tracking your library right on your device.
+You install the APK, add your own [TMDB](https://www.themoviedb.org/) (and optionally [Hardcover](https://hardcover.app/) / [Metron](https://metron.cloud/)) API credentials or enable [MangaUpdates](https://www.mangaupdates.com/) in **Settings**, and start tracking your library right on your device.
 
 ### Features
-- **Local-First Tracking**: Track Movies and TV Shows across *Watching*, *Plan to Watch*, *Completed*, *On Hold*, and *Dropped* with episode/season checklists, movie timestamps, rewatches, 1–10 scores, watch dates, and personal notes. *(Books, audiobooks via Hardcover, and comics via Metron API services are currently being built out.)*
+- **Local-First Tracking**: Track Movies and TV Shows across *Watching*, *Plan to Watch*, *Completed*, *On Hold*, and *Dropped* with episode/season checklists, movie timestamps, rewatches, 1–10 scores, watch dates, and personal notes. *(Books and audiobooks via Hardcover, comics via Metron, and manga via MangaUpdates API services are currently being built out.)*
 - **Discover & Upcoming Calendar**: Browse trending titles, filter by streaming service, actor, director, studio, or genre, and get local release alerts for upcoming episodes and movie premieres.
 - **Stats & Achievements**: Customizable media insights dashboard and 70+ local achievements based on your watch history.
 - **Full UI & Theme Customization**: Dark and Light modes, Pure AMOLED / Pure White with saved accent color memory, dynamic theme presets, custom hex/color-wheel picker, and 16 granular UI sizing controls.
@@ -17,7 +17,7 @@ You install the APK, add your own [TMDB](https://www.themoviedb.org/) (and optio
 
 ### Attribution
 
-BingeLog is an independent personal project and is **not** affiliated with, endorsed by, or associated with TMDB, Hardcover, or the Metron Project.
+BingeLog is an independent personal project and is **not** affiliated with, endorsed by, or associated with TMDB, Hardcover, the Metron Project, or MangaUpdates.
 
 #### TMDB (Movies & TV Shows)
 <a href="https://www.themoviedb.org/">
@@ -47,6 +47,13 @@ Book and audiobook metadata provided by [Hardcover](https://hardcover.app/). Sup
 </a>
 
 Comic metadata and cover images courtesy of [Metron Project](https://metron.cloud/), licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Support Metron on [Open Collective](https://opencollective.com/metron).
+
+#### MangaUpdates (Manga)
+<a href="https://www.mangaupdates.com/">
+  <img src="assets/images/mangaupdates/mangaupdates-logo.png" alt="MangaUpdates" width="44" />
+</a>
+
+Manga metadata and cover images provided by [MangaUpdates](https://www.mangaupdates.com/).
 
 #### App Icon
 - [Watchlist icons created by Osama Wajid Khan - Flaticon](https://www.flaticon.com/free-icons/watchlist)

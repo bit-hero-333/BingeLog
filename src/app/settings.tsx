@@ -20,6 +20,7 @@ import { useAppTheme } from '@/context/ThemeContext';
 import { TMDBService } from '@/services/tmdb';
 import { HardcoverService, HardcoverQuotaInfo } from '@/services/hardcover';
 import { MetronService, MetronRateLimitInfo } from '@/services/metron';
+import { MangaUpdatesService } from '@/services/mangaUpdates';
 import { StorageService, AutoBackupInfo } from '@/services/storage';
 import {
   getStorageMetrics,
@@ -150,6 +151,8 @@ export default function SettingsScreen() {
     metronApiToken,
     setMetronApiToken,
     removeMetronApiToken,
+    mangaUpdatesEnabled,
+    setMangaUpdatesEnabled,
     trackedItems,
     deletedItems,
     clearData,
@@ -445,6 +448,9 @@ export default function SettingsScreen() {
   const [metronTestResult, setMetronTestResult] = useState<{ valid: boolean; message: string } | null>(null);
   const [metronRateLimit, setMetronRateLimit] = useState<MetronRateLimitInfo | null>(null);
 
+  const [isTestingMangaUpdates, setIsTestingMangaUpdates] = useState(false);
+  const [mangaUpdatesTestResult, setMangaUpdatesTestResult] = useState<{ valid: boolean; message: string } | null>(null);
+
   useEffect(() => {
     if (!expandedSections.api) return;
     let mounted = true;
@@ -606,6 +612,21 @@ export default function SettingsScreen() {
         },
       ]
     );
+  };
+
+  const handleTestMangaUpdatesConnection = async () => {
+    setIsTestingMangaUpdates(true);
+    setMangaUpdatesTestResult(null);
+
+    const result = await MangaUpdatesService.testConnection();
+    setIsTestingMangaUpdates(false);
+    setMangaUpdatesTestResult({ valid: result.valid, message: result.message });
+
+    if (result.valid) {
+      triggerHaptic('success');
+    } else {
+      triggerHaptic('warning');
+    }
   };
 
   const handleClearAllData = () => {
@@ -3107,6 +3128,7 @@ export default function SettingsScreen() {
                   apiKey ? 'TMDB' : null,
                   hardcoverApiToken ? 'Hardcover' : null,
                   metronApiToken ? 'Metron' : null,
+                  mangaUpdatesEnabled ? 'MangaUpdates' : null,
                 ]
                   .filter(Boolean)
                   .join(' • ') || 'None configured'}
@@ -3529,6 +3551,85 @@ export default function SettingsScreen() {
                 </Text>
               </View>
             </View>
+
+            {/* 4. MANGAUPDATES */}
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginVertical: 18 }]} />
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              MANGAUPDATES (MANGA)
+            </Text>
+            <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
+              Manga, manhwa, and manhua metadata, chapters, volumes, and cover art from mangaupdates.com.
+            </Text>
+
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleTextContainer}>
+                <Text style={[styles.toggleLabel, { color: colors.text }]}>Enable MangaUpdates</Text>
+                <Text style={[styles.toggleDescription, { color: colors.textSecondary }]}>
+                  Include Manga in Discover using the public MangaUpdates API.
+                </Text>
+              </View>
+              <Switch
+                value={mangaUpdatesEnabled}
+                onValueChange={(val) => {
+                  triggerHaptic('selection');
+                  void setMangaUpdatesEnabled(val);
+                }}
+                trackColor={{ false: '#334155', true: colors.primary }}
+                thumbColor="#ffffff"
+              />
+            </View>
+
+            {mangaUpdatesTestResult && (
+              <View
+                style={[
+                  styles.testResultBox,
+                  mangaUpdatesTestResult.valid ? styles.testResultSuccess : styles.testResultError,
+                  { marginTop: 10 },
+                ]}>
+                <Ionicons
+                  name={mangaUpdatesTestResult.valid ? 'checkmark-circle' : 'alert-circle'}
+                  size={Math.round(16 * textScale)}
+                  color={mangaUpdatesTestResult.valid ? '#22c55e' : '#ef4444'}
+                />
+                <Text
+                  style={[
+                    styles.testResultText,
+                    { fontSize: 12 * textScale },
+                    mangaUpdatesTestResult.valid ? styles.testResultSuccessText : styles.testResultErrorText,
+                  ]}>
+                  {mangaUpdatesTestResult.message}
+                </Text>
+              </View>
+            )}
+
+            <View style={[styles.buttonRow, { marginTop: 10 }]}>
+              <Pressable
+                style={[styles.saveBtn, dynTypography.presetBtn, { backgroundColor: colors.primary }, isTestingMangaUpdates && styles.btnDisabled]}
+                onPress={handleTestMangaUpdatesConnection}
+                disabled={isTestingMangaUpdates}>
+                {isTestingMangaUpdates ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <>
+                    <Ionicons name="checkmark-sharp" size={Math.round(16 * buttonScale)} color="#ffffff" />
+                    <Text style={[styles.saveBtnText, dynTypography.presetBtnText]}>Test Connection</Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
+
+            <View style={[styles.stepItem, { marginTop: 12 }]}>
+              <Ionicons name="information-circle-outline" size={18} color={colors.primary} style={styles.stepInfoIcon} />
+              <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                No account or API key is required for public metadata. Visit{' '}
+                <Text
+                  style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
+                  onPress={() => void Linking.openURL('https://api.mangaupdates.com/')}>
+                  api.mangaupdates.com
+                </Text>{' '}
+                for rate limits and usage guidelines.
+              </Text>
+            </View>
           </View>
         )}
       </View>
@@ -3833,6 +3934,27 @@ export default function SettingsScreen() {
 
             <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, width: '100%', marginVertical: 12 }]} />
 
+            {/* MangaUpdates Attribution */}
+            <View style={styles.tmdbAttributionHeader}>
+              <Image
+                source={require('@/assets/images/mangaupdates/mangaupdates-logo.png')}
+                style={styles.mangaUpdatesLogoImage}
+                contentFit="contain"
+              />
+            </View>
+
+            <Text selectable style={[styles.tmdbMetaText, { color: colors.textMuted, marginTop: 2 }]}>
+              Manga metadata and cover images provided by{' '}
+              <Text
+                style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://www.mangaupdates.com')}>
+                MangaUpdates
+              </Text>
+              .
+            </Text>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, width: '100%', marginVertical: 12 }]} />
+
             <Text selectable style={[styles.flaticonAttributionText, { color: colors.textMuted, marginTop: 0 }]}>
               App icon:{' '}
               <Text
@@ -3857,11 +3979,17 @@ export default function SettingsScreen() {
                 onPress={() => void Linking.openURL('https://hardcover.app')}>
                 Hardcover
               </Text>
-              , or the{' '}
+              , the{' '}
               <Text
                 style={{ color: colors.primary, textDecorationLine: 'underline' }}
                 onPress={() => void Linking.openURL('https://metron.cloud')}>
                 Metron Project
+              </Text>
+              , or{' '}
+              <Text
+                style={{ color: colors.primary, textDecorationLine: 'underline' }}
+                onPress={() => void Linking.openURL('https://www.mangaupdates.com')}>
+                MangaUpdates
               </Text>
               . Released under the{' '}
               <Text
@@ -3876,7 +4004,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 80 • Expo SDK 57
+              Version {currentAppVersion} • Build 81 • Expo SDK 57
             </Text>
           </View>
         )}
@@ -5023,6 +5151,11 @@ const styles = StyleSheet.create({
   metronLogoImage: {
     width: 152,
     height: 43,
+  },
+  mangaUpdatesLogoImage: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
   },
   tmdbLegalText: {
     fontSize: 12,

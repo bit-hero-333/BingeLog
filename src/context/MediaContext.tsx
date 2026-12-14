@@ -50,6 +50,8 @@ interface MediaContextType {
   metronApiToken: string | null;
   setMetronApiToken: (token: string) => Promise<boolean>;
   removeMetronApiToken: () => Promise<boolean>;
+  mangaUpdatesEnabled: boolean;
+  setMangaUpdatesEnabled: (enabled: boolean) => Promise<boolean>;
   trackedItems: TrackedItem[];
   deletedItems: DeletedItemsMap;
   isLoadingStorage: boolean;
@@ -161,6 +163,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
   const [apiKey, setApiKeyState] = useState<string | null>(null);
   const [hardcoverApiToken, setHardcoverApiTokenState] = useState<string | null>(null);
   const [metronApiToken, setMetronApiTokenState] = useState<string | null>(null);
+  const [mangaUpdatesEnabled, setMangaUpdatesEnabledState] = useState<boolean>(false);
   const [trackedItems, setTrackedItems] = useState<TrackedItem[]>([]);
   const [deletedItems, setDeletedItems] = useState<DeletedItemsMap>({});
   const [showSeasonEpisodeImages, setShowSeasonEpisodeImagesState] = useState(true);
@@ -212,6 +215,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
           savedKey,
           savedHardcoverToken,
           savedMetronToken,
+          savedMangaUpdatesEnabled,
           savedItems,
           savedDeletedItems,
           savedSeasonEpImages,
@@ -246,6 +250,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
           StorageService.getApiKey(),
           StorageService.getHardcoverApiToken(),
           StorageService.getMetronApiToken(),
+          StorageService.getMangaUpdatesEnabled(),
           StorageService.getTrackedItems(),
           StorageService.getDeletedItems(),
           StorageService.getShowSeasonEpisodeImages(),
@@ -280,6 +285,7 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         if (savedKey) setApiKeyState(savedKey);
         if (savedHardcoverToken) setHardcoverApiTokenState(savedHardcoverToken);
         if (savedMetronToken) setMetronApiTokenState(savedMetronToken);
+        setMangaUpdatesEnabledState(savedMangaUpdatesEnabled);
         setShowSeasonEpisodeImagesState(savedSeasonEpImages);
         setShowActorImagesState(savedActorImages);
         setShowAllCastState(savedAllCast);
@@ -531,6 +537,14 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
     const success = await StorageService.removeHardcoverApiToken();
     if (success) {
       setHardcoverApiTokenState(null);
+    }
+    return success;
+  };
+
+  const setMangaUpdatesEnabled = async (enabled: boolean): Promise<boolean> => {
+    const success = await StorageService.saveMangaUpdatesEnabled(enabled);
+    if (success) {
+      setMangaUpdatesEnabledState(enabled);
     }
     return success;
   };
@@ -1165,6 +1179,8 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         metronApiToken,
         setMetronApiToken,
         removeMetronApiToken,
+        mangaUpdatesEnabled,
+        setMangaUpdatesEnabled,
         trackedItems,
         deletedItems,
         isLoadingStorage,

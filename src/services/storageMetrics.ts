@@ -7,6 +7,7 @@ import { TrackedItem } from '@/types/media';
 import { DeletedItemsMap } from '@/services/storage';
 import { HardcoverService } from '@/services/hardcover';
 import { MetronService } from '@/services/metron';
+import { MangaUpdatesService } from '@/services/mangaUpdates';
 
 export interface StorageMetrics {
   deviceTotalBytes: number;
@@ -160,6 +161,7 @@ export async function clearImageCache(): Promise<{ success: boolean; freedBytes:
     await Image.clearMemoryCache();
     await HardcoverService.clearCache();
     await MetronService.clearCache();
+    await MangaUpdatesService.clearCache();
 
     let afterBytes = 0;
     try {
@@ -189,7 +191,7 @@ export async function exportWatchlistBackup(
   try {
     const backup: BackupData = {
       app: 'BingeLog',
-      version: '0.39.3',
+      version: '0.40.0',
       exportedAt: new Date().toISOString(),
       itemCount: trackedItems.length,
       trackedItems,
