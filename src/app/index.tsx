@@ -399,12 +399,17 @@ export default function DiscoverScreen() {
               setItems([]);
               return;
             }
-            const res = await MetronService.searchSeries(
-              cleanQuery,
-              metronApiToken,
-              pageToLoad,
-              controller.signal
-            );
+            const [res, coverMap] = await Promise.all([
+              MetronService.searchSeries(
+                cleanQuery,
+                metronApiToken,
+                pageToLoad,
+                controller.signal
+              ),
+              pageToLoad === 1
+                ? MetronService.searchIssueCovers(cleanQuery, metronApiToken, controller.signal)
+                : Promise.resolve({} as Record<number, string>),
+            ]);
             mapped = res.results.map((series) => {
               const volPart = series.volume && series.volume > 1 ? `Vol. ${series.volume}` : null;
               const subtitle = [series.publisher?.name, volPart, series.series_type?.name]
@@ -415,7 +420,7 @@ export default function DiscoverScreen() {
                 mediaType: 'comic',
                 title: series.series,
                 subtitle: subtitle || undefined,
-                posterPath: null,
+                posterPath: coverMap[series.id] || null,
                 releaseYear: series.year_began ? String(series.year_began) : undefined,
                 publisher: series.publisher?.name,
                 totalIssues: series.issue_count ?? null,

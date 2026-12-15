@@ -40,10 +40,14 @@ import {
   MediaTrailerInfo,
 } from '@/types/media';
 import { TMDBService } from '@/services/tmdb';
+import { HardcoverService, HardcoverBookDetail, HardcoverEditionInfo } from '@/services/hardcover';
+import { MetronService, MetronSeriesDetail, MetronBaseIssue, detectSeriesCategory } from '@/services/metron';
+import { MangaUpdatesService } from '@/services/mangaUpdates';
 import {
   isTmdbMediaType,
   getMediaCoverUrl,
   getStatusLabel,
+  formatAudioDuration,
   MEDIA_TYPE_META,
 } from '@/utils/mediaHelpers';
 import { getCachedTrailers, saveCachedTrailers } from '@/services/trailerCache';
@@ -79,6 +83,15 @@ import { MaterialTimePickerModal } from '@/components/MaterialTimePickerModal';
 import { MovieDurationPickerModal } from '@/components/MovieDurationPickerModal';
 import { SeasonDetailModal } from '@/components/SeasonDetailModal';
 import { ReleaseReminderModal } from '@/components/ReleaseReminderModal';
+import { RichDescriptionText } from '@/components/RichDescriptionText';
+import { ComicIssueDetailModal } from '@/components/ComicIssueDetailModal';
+import {
+  NonVideoMetadataBlock,
+  BookProgressSection,
+  AudiobookProgressSection,
+  ComicIssuesSection,
+  MangaProgressSection,
+} from '@/components/NonVideoMediaSections';
 import { CountryOriginBadge } from '@/components/CountryOriginBadge';
 import { getCountryName } from '@/utils/country';
 
@@ -126,6 +139,9 @@ function TrackModalFormContent({
   const router = useRouter();
   const {
     apiKey,
+    hardcoverApiToken,
+    metronApiToken,
+    mangaUpdatesEnabled,
     showSeasonEpisodeImages,
     showActorImages,
     showAllCast,
@@ -295,6 +311,101 @@ function TrackModalFormContent({
   );
   const [trailers, setTrailers] = useState<MediaTrailerInfo[]>([]);
   const [isLoadingTrailers, setIsLoadingTrailers] = useState<boolean>(false);
+
+  // Non-TMDB provider detail & progress states (Phase 3)
+  const [resolvedPosterPath, setResolvedPosterPath] = useState<string | null>(posterPath || null);
+  const [resolvedOverview, setResolvedOverview] = useState<string>(overview);
+  const [resolvedGenres, setResolvedGenres] = useState<string[]>(
+    existingRecord?.genres || discoverItem?.genres || []
+  );
+  const [externalUrl, setExternalUrl] = useState<string | undefined>(
+    existingRecord?.externalUrl ?? discoverItem?.externalUrl
+  );
+  const [isLoadingProviderDetails, setIsLoadingProviderDetails] = useState<boolean>(() => {
+    if ((mediaType === 'book' || mediaType === 'audiobook') && hardcoverApiToken) return true;
+    if (mediaType === 'comic' && metronApiToken) return true;
+    if (mediaType === 'manga' && mangaUpdatesEnabled) return true;
+    return false;
+  });
+
+  // Books & Audiobooks (Hardcover)
+  const [bookDetail, setBookDetail] = useState<HardcoverBookDetail | null>(null);
+  const [authors, setAuthors] = useState<string[]>(
+    existingRecord?.authors ?? discoverItem?.authors ?? []
+  );
+  const [narrators, setNarrators] = useState<string[]>(
+    existingRecord?.narrators ?? discoverItem?.narrators ?? []
+  );
+  const [pagesRead, setPagesRead] = useState<number>(existingRecord?.pagesRead ?? 0);
+  const [totalPages, setTotalPages] = useState<number | null>(
+    existingRecord?.totalPages ?? discoverItem?.totalPages ?? null
+  );
+  const [listenedSeconds, setListenedSeconds] = useState<number>(
+    existingRecord?.listenedSeconds ?? 0
+  );
+  const [totalAudioSeconds, setTotalAudioSeconds] = useState<number | null>(
+    existingRecord?.totalAudioSeconds ?? discoverItem?.totalAudioSeconds ?? null
+  );
+  const [editionId, setEditionId] = useState<number | null>(existingRecord?.editionId ?? null);
+  const [editionFormat, setEditionFormat] = useState<string | undefined>(
+    existingRecord?.editionFormat
+  );
+  const [isbn, setIsbn] = useState<string | undefined>(existingRecord?.isbn);
+  const [seriesName, setSeriesName] = useState<string | undefined>(
+    existingRecord?.seriesName ?? discoverItem?.seriesName
+  );
+  const [seriesPosition, setSeriesPosition] = useState<number | null>(
+    existingRecord?.seriesPosition ?? discoverItem?.seriesPosition ?? null
+  );
+  const [seriesBooksCount, setSeriesBooksCount] = useState<number | null>(
+    existingRecord?.seriesBooksCount ?? discoverItem?.seriesBooksCount ?? null
+  );
+  const [showAudioTimePicker, setShowAudioTimePicker] = useState(false);
+
+  // Comics (Metron)
+  const [comicSeriesDetail, setComicSeriesDetail] = useState<MetronSeriesDetail | null>(null);
+  const [comicIssues, setComicIssues] = useState<MetronBaseIssue[]>([]);
+  const [comicIssuesPage, setComicIssuesPage] = useState(1);
+  const [comicHasMoreIssues, setComicHasMoreIssues] = useState(false);
+  const [isLoadingMoreIssues, setIsLoadingMoreIssues] = useState(false);
+  const [selectedComicIssue, setSelectedComicIssue] = useState<MetronBaseIssue | null>(null);
+  const [publisher, setPublisher] = useState<string | undefined>(
+    existingRecord?.publisher ?? discoverItem?.publisher
+  );
+  const [comicCategory, setComicCategory] = useState<
+    'single_issue' | 'collected' | 'one_shot' | undefined
+  >(existingRecord?.comicCategory ?? discoverItem?.comicCategory);
+  const [totalIssues, setTotalIssues] = useState<number | null>(
+    existingRecord?.totalIssues ?? discoverItem?.totalIssues ?? null
+  );
+  const [comicVolume, setComicVolume] = useState<number | null>(
+    existingRecord?.comicVolume ?? discoverItem?.comicVolume ?? null
+  );
+  const [readIssueKeys, setReadIssueKeys] = useState<Set<string>>(
+    () => new Set(existingRecord?.readIssueKeys || [])
+  );
+  const [readIssuesHistory, setReadIssuesHistory] = useState<Record<string, WatchedHistoryRecord>>(
+    existingRecord?.readIssuesHistory || {}
+  );
+  const [issueRatings, setIssueRatings] = useState<Record<string, number>>(
+    existingRecord?.issueRatings || {}
+  );
+
+  // Manga (MangaUpdates)
+  const [chaptersRead, setChaptersRead] = useState<number>(existingRecord?.chaptersRead ?? 0);
+  const [totalChapters, setTotalChapters] = useState<number | null>(
+    existingRecord?.totalChapters ?? discoverItem?.totalChapters ?? null
+  );
+  const [volumesRead, setVolumesRead] = useState<number>(existingRecord?.volumesRead ?? 0);
+  const [totalVolumes, setTotalVolumes] = useState<number | null>(
+    existingRecord?.totalVolumes ?? discoverItem?.totalVolumes ?? null
+  );
+  const [mangaType, setMangaType] = useState<string | undefined>(
+    existingRecord?.mangaType ?? discoverItem?.mangaType
+  );
+  const [mangaStatus, setMangaStatus] = useState<string | undefined>(
+    existingRecord?.mangaStatus ?? discoverItem?.mangaStatus
+  );
 
   // Granular episode tracking state: Set of "s{season}_e{episode}"
   const initialWatchedKeys = useMemo(() => {
@@ -694,6 +805,283 @@ function TrackModalFormContent({
     };
   }, [showTrailers, apiKey, id, mediaType]);
 
+  // Fetch full Book, Audiobook, Comic, or Manga details from Hardcover / Metron / MangaUpdates
+  useEffect(() => {
+    if (isTmdbMediaType(mediaType)) return;
+    const controller = new AbortController();
+    let isMounted = true;
+
+    if ((mediaType === 'book' || mediaType === 'audiobook') && hardcoverApiToken) {
+      HardcoverService.getBookDetails(id, hardcoverApiToken, controller.signal)
+        .then((details) => {
+          if (!isMounted || !details) return;
+          setBookDetail(details);
+          if (details.authors.length > 0) setAuthors(details.authors);
+          if (details.description) setResolvedOverview(details.description);
+          if (details.genres.length > 0) setResolvedGenres(details.genres);
+          if (details.coverUrl && !resolvedPosterPath) setResolvedPosterPath(details.coverUrl);
+          if (details.slug) setExternalUrl(`https://hardcover.app/books/${details.slug}`);
+          if (details.series) {
+            setSeriesName(details.series.seriesName);
+            setSeriesPosition(details.series.position ?? null);
+            setSeriesBooksCount(details.series.booksCount ?? null);
+          }
+          if (mediaType === 'book') {
+            if (!totalPages && details.pages) setTotalPages(details.pages);
+            if (details.editions.length > 0 && !editionFormat) {
+              const firstPrint = details.editions.find((e) => e.pages && e.pages > 0);
+              if (firstPrint) {
+                setEditionFormat(firstPrint.editionFormat || firstPrint.readingFormat);
+                setIsbn((prev) => prev || firstPrint.isbn13 || firstPrint.isbn10);
+              }
+            }
+          } else {
+            const firstAudio =
+              (editionId
+                ? details.audiobookEditions.find((e) => e.id === editionId)
+                : undefined) || details.audiobookEditions[0];
+            if (firstAudio) {
+              if (!editionId) setEditionId(firstAudio.id);
+              if (!totalAudioSeconds && firstAudio.audioSeconds) {
+                setTotalAudioSeconds(firstAudio.audioSeconds);
+              }
+              if (narrators.length === 0 && firstAudio.narrators.length > 0) {
+                setNarrators(firstAudio.narrators);
+              }
+              if (!editionFormat) {
+                setEditionFormat(firstAudio.editionFormat || firstAudio.readingFormat || 'Audiobook');
+              }
+            } else if (!totalAudioSeconds && details.audioSeconds) {
+              setTotalAudioSeconds(details.audioSeconds);
+            }
+          }
+        })
+        .catch(() => {
+          // Non-fatal fallback to search metadata
+        })
+        .finally(() => {
+          if (isMounted) setIsLoadingProviderDetails(false);
+        });
+    } else if (mediaType === 'comic' && metronApiToken) {
+      Promise.all([
+        MetronService.getSeriesDetails(id, metronApiToken, controller.signal),
+        MetronService.getSeriesIssueList(id, metronApiToken, 1, false, controller.signal),
+      ])
+        .then(([seriesRes, issuesRes]) => {
+          if (!isMounted) return;
+          if (seriesRes) {
+            setComicSeriesDetail(seriesRes);
+            if (seriesRes.desc) setResolvedOverview(seriesRes.desc);
+            if (seriesRes.publisher?.name) setPublisher(seriesRes.publisher.name);
+            if (typeof seriesRes.issue_count === 'number') setTotalIssues(seriesRes.issue_count);
+            if (typeof seriesRes.volume === 'number') setComicVolume(seriesRes.volume);
+            setComicCategory(detectSeriesCategory(seriesRes.series_type?.name));
+            if (seriesRes.genres && seriesRes.genres.length > 0) {
+              setResolvedGenres(seriesRes.genres.map((g) => g.name));
+            }
+            setExternalUrl(`https://metron.cloud/series/${id}/`);
+          }
+          if (issuesRes) {
+            setComicIssues(issuesRes.results || []);
+            setComicIssuesPage(1);
+            setComicHasMoreIssues(Boolean(issuesRes.next));
+            const firstCover = (issuesRes.results || []).find((iss) => Boolean(iss.image))?.image;
+            if (firstCover && !resolvedPosterPath) {
+              setResolvedPosterPath(firstCover);
+            }
+            if (typeof issuesRes.count === 'number' && issuesRes.count > 0 && !totalIssues) {
+              setTotalIssues(issuesRes.count);
+            }
+          }
+        })
+        .catch(() => {
+          // Non-fatal
+        })
+        .finally(() => {
+          if (isMounted) setIsLoadingProviderDetails(false);
+        });
+    } else if (mediaType === 'manga' && mangaUpdatesEnabled) {
+      MangaUpdatesService.getSeriesDetail(id, { signal: controller.signal })
+        .then((detail) => {
+          if (!isMounted || !detail) return;
+          if (detail.description) setResolvedOverview(detail.description);
+          if (detail.genres.length > 0) setResolvedGenres(detail.genres);
+          if (detail.coverUrl && !resolvedPosterPath) setResolvedPosterPath(detail.coverUrl);
+          if (detail.authors.length > 0) {
+            setAuthors(detail.authors.map((a) => a.name));
+          }
+          if (detail.publishers.length > 0) {
+            const engOrOrig =
+              detail.publishers.find((p) => p.type === 'English') || detail.publishers[0];
+            setPublisher(engOrOrig.name);
+          }
+          if (detail.latestChapter) setTotalChapters(detail.latestChapter);
+          if (detail.volumesCount) setTotalVolumes(detail.volumesCount);
+          if (detail.status) setMangaStatus(detail.status);
+          if (detail.type) setMangaType(detail.type);
+          if (detail.url) setExternalUrl(detail.url);
+        })
+        .catch(() => {
+          // Non-fatal
+        })
+        .finally(() => {
+          if (isMounted) setIsLoadingProviderDetails(false);
+        });
+    }
+
+    return () => {
+      isMounted = false;
+      controller.abort();
+    };
+    // Run once on initial modal mount per item
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, mediaType]);
+
+  // Load next page of Metron comic issues
+  const handleLoadMoreComicIssues = async () => {
+    if (!metronApiToken || !comicHasMoreIssues || isLoadingMoreIssues) return;
+    setIsLoadingMoreIssues(true);
+    try {
+      const nextPage = comicIssuesPage + 1;
+      const isCompletedSeries =
+        (comicSeriesDetail?.status || '').toLowerCase() === 'completed';
+      const res = await MetronService.getSeriesIssueList(
+        id,
+        metronApiToken,
+        nextPage,
+        isCompletedSeries
+      );
+      setComicIssues((prev) => {
+        const seen = new Set(prev.map((i) => i.id));
+        const additions = (res.results || []).filter((i) => !seen.has(i.id));
+        return [...prev, ...additions];
+      });
+      setComicIssuesPage(nextPage);
+      setComicHasMoreIssues(Boolean(res.next));
+    } catch {
+      // Non-fatal
+    } finally {
+      setIsLoadingMoreIssues(false);
+    }
+  };
+
+  // Non-video interactive tracking handlers
+  const ensureStartedStatus = () => {
+    if (!status || status === 'plan_to_watch') {
+      setStatus('watching');
+      if (!startedAt) setStartedAt(getTodayFormatted(dateFormat));
+      if (!startedTime) setStartedTime(formatTimeWithSeconds(new Date(), timeFormat));
+    }
+  };
+
+  const markCompletedNow = () => {
+    setStatus('completed');
+    if (!finishedAt) setFinishedAt(getTodayFormatted(dateFormat));
+    if (!finishedTime) setFinishedTime(formatTimeWithSeconds(new Date(), timeFormat));
+  };
+
+  const handleBookPagesChange = (nextPages: number) => {
+    const clamped =
+      totalPages && totalPages > 0 ? Math.max(0, Math.min(totalPages, nextPages)) : Math.max(0, nextPages);
+    setPagesRead(clamped);
+    if (totalPages && totalPages > 0 && clamped >= totalPages && status !== 'completed') {
+      markCompletedNow();
+    } else if (clamped > 0) {
+      ensureStartedStatus();
+    }
+  };
+
+  const handleSelectBookEdition = (ed: HardcoverEditionInfo) => {
+    setEditionId(ed.id);
+    if (ed.pages && ed.pages > 0) setTotalPages(ed.pages);
+    setEditionFormat(ed.editionFormat || ed.readingFormat);
+    setIsbn(ed.isbn13 || ed.isbn10 || undefined);
+    if (ed.coverUrl) setResolvedPosterPath(ed.coverUrl);
+  };
+
+  const handleAudiobookSecondsChange = (nextSec: number) => {
+    const clamped =
+      totalAudioSeconds && totalAudioSeconds > 0
+        ? Math.max(0, Math.min(totalAudioSeconds, Math.floor(nextSec)))
+        : Math.max(0, Math.floor(nextSec));
+    setListenedSeconds(clamped);
+    if (
+      totalAudioSeconds &&
+      totalAudioSeconds > 0 &&
+      clamped >= totalAudioSeconds &&
+      status !== 'completed'
+    ) {
+      markCompletedNow();
+    } else if (clamped > 0) {
+      ensureStartedStatus();
+    }
+  };
+
+  const handleSelectAudiobookEdition = (ed: HardcoverEditionInfo) => {
+    setEditionId(ed.id);
+    if (ed.audioSeconds && ed.audioSeconds > 0) setTotalAudioSeconds(ed.audioSeconds);
+    if (ed.narrators.length > 0) setNarrators(ed.narrators);
+    setEditionFormat(ed.editionFormat || ed.readingFormat || 'Audiobook');
+    if (ed.coverUrl) setResolvedPosterPath(ed.coverUrl);
+  };
+
+  const handleToggleComicIssue = (issue: MetronBaseIssue) => {
+    const key = String(issue.id);
+    const nextKeys = new Set(readIssueKeys);
+    const nextHistory = { ...readIssuesHistory };
+    if (nextKeys.has(key)) {
+      nextKeys.delete(key);
+      delete nextHistory[key];
+    } else {
+      nextKeys.add(key);
+      nextHistory[key] = { completedAt: new Date().toISOString() };
+      if (totalIssues && totalIssues > 0 && nextKeys.size >= totalIssues && status !== 'completed') {
+        markCompletedNow();
+      } else {
+        ensureStartedStatus();
+      }
+    }
+    setReadIssueKeys(nextKeys);
+    setReadIssuesHistory(nextHistory);
+  };
+
+  const handleMarkLoadedComicIssues = () => {
+    const nextKeys = new Set(readIssueKeys);
+    const nextHistory = { ...readIssuesHistory };
+    const nowIso = new Date().toISOString();
+    for (const iss of comicIssues) {
+      const key = String(iss.id);
+      if (!nextKeys.has(key)) {
+        nextKeys.add(key);
+        nextHistory[key] = { completedAt: nowIso };
+      }
+    }
+    setReadIssueKeys(nextKeys);
+    setReadIssuesHistory(nextHistory);
+    if (totalIssues && totalIssues > 0 && nextKeys.size >= totalIssues && status !== 'completed') {
+      markCompletedNow();
+    } else if (nextKeys.size > 0) {
+      ensureStartedStatus();
+    }
+  };
+
+  const handleClearComicIssues = () => {
+    setReadIssueKeys(new Set());
+    setReadIssuesHistory({});
+  };
+
+  const handleMangaChaptersChange = (nextChapters: number) => {
+    const clean = Math.max(0, Math.floor(nextChapters));
+    setChaptersRead(clean);
+    if (clean > 0) ensureStartedStatus();
+  };
+
+  const handleMangaVolumesChange = (nextVolumes: number) => {
+    const clean = Math.max(0, Math.floor(nextVolumes));
+    setVolumesRead(clean);
+    if (clean > 0) ensureStartedStatus();
+  };
+
   // Load episodes of a specific season when expanded
   const handleToggleSeasonExpand = (seasonNumber: number) => {
     triggerHaptic('selection');
@@ -1046,6 +1434,13 @@ function TrackModalFormContent({
       } else if (mediaType === 'movie' && runtimeMinutes) {
         setMinutesWatched(runtimeMinutes);
         setSecondsWatched(runtimeMinutes * 60);
+      } else if (mediaType === 'book' && totalPages) {
+        setPagesRead(totalPages);
+      } else if (mediaType === 'audiobook' && totalAudioSeconds) {
+        setListenedSeconds(totalAudioSeconds);
+      } else if (mediaType === 'manga') {
+        if (totalChapters) setChaptersRead(totalChapters);
+        if (totalVolumes) setVolumesRead(totalVolumes);
       }
     } else if (!status) {
       setStatus('completed');
@@ -1056,6 +1451,13 @@ function TrackModalFormContent({
       } else if (mediaType === 'movie' && runtimeMinutes) {
         setMinutesWatched(runtimeMinutes);
         setSecondsWatched(runtimeMinutes * 60);
+      } else if (mediaType === 'book' && totalPages) {
+        setPagesRead(totalPages);
+      } else if (mediaType === 'audiobook' && totalAudioSeconds) {
+        setListenedSeconds(totalAudioSeconds);
+      } else if (mediaType === 'manga') {
+        if (totalChapters) setChaptersRead(totalChapters);
+        if (totalVolumes) setVolumesRead(totalVolumes);
       }
     }
   };
@@ -1108,6 +1510,13 @@ function TrackModalFormContent({
       } else if (mediaType === 'movie' && runtimeMinutes) {
         setMinutesWatched(runtimeMinutes);
         setSecondsWatched(runtimeMinutes * 60);
+      } else if (mediaType === 'book' && totalPages) {
+        setPagesRead(totalPages);
+      } else if (mediaType === 'audiobook' && totalAudioSeconds) {
+        setListenedSeconds(totalAudioSeconds);
+      } else if (mediaType === 'manga') {
+        if (totalChapters) setChaptersRead(totalChapters);
+        if (totalVolumes) setVolumesRead(totalVolumes);
       }
     } else {
       setIsAlsoPlanned(false);
@@ -1183,6 +1592,13 @@ function TrackModalFormContent({
         } else if (mediaType === 'movie' && runtimeMinutes) {
           setMinutesWatched(runtimeMinutes);
           setSecondsWatched(runtimeMinutes * 60);
+        } else if (mediaType === 'book' && totalPages) {
+          setPagesRead(totalPages);
+        } else if (mediaType === 'audiobook' && totalAudioSeconds) {
+          setListenedSeconds(totalAudioSeconds);
+        } else if (mediaType === 'manga') {
+          if (totalChapters) setChaptersRead(totalChapters);
+          if (totalVolumes) setVolumesRead(totalVolumes);
         }
         return;
       }
@@ -1239,10 +1655,10 @@ function TrackModalFormContent({
       id,
       mediaType,
       title,
-      posterPath,
+      posterPath: resolvedPosterPath,
       releaseYear,
       voteAverage,
-      overview,
+      overview: resolvedOverview || overview,
       status,
       userScore: score,
 
@@ -1293,6 +1709,8 @@ function TrackModalFormContent({
       genres:
         detailedInfo?.genres && detailedInfo.genres.length > 0
           ? detailedInfo.genres.map((g) => g.name)
+          : resolvedGenres.length > 0
+          ? resolvedGenres
           : existingRecord?.genres && existingRecord.genres.length > 0
           ? existingRecord.genres
           : discoverItem?.genres && discoverItem.genres.length > 0
@@ -1338,32 +1756,54 @@ function TrackModalFormContent({
       reminder: reminderConfig,
 
       // Book, Audiobook, Comic & Manga metadata
-      authors: existingRecord?.authors ?? discoverItem?.authors,
-      narrators: existingRecord?.narrators ?? discoverItem?.narrators,
-      pagesRead: existingRecord?.pagesRead,
-      totalPages: existingRecord?.totalPages ?? discoverItem?.totalPages,
-      listenedSeconds: existingRecord?.listenedSeconds,
-      totalAudioSeconds: existingRecord?.totalAudioSeconds ?? discoverItem?.totalAudioSeconds,
-      editionId: existingRecord?.editionId,
-      editionFormat: existingRecord?.editionFormat,
-      isbn: existingRecord?.isbn,
-      seriesName: existingRecord?.seriesName ?? discoverItem?.seriesName,
-      seriesPosition: existingRecord?.seriesPosition ?? discoverItem?.seriesPosition,
-      seriesBooksCount: existingRecord?.seriesBooksCount ?? discoverItem?.seriesBooksCount,
-      publisher: existingRecord?.publisher ?? discoverItem?.publisher,
-      comicCategory: existingRecord?.comicCategory ?? discoverItem?.comicCategory,
-      totalIssues: existingRecord?.totalIssues ?? discoverItem?.totalIssues,
-      readIssueKeys: existingRecord?.readIssueKeys,
-      readIssuesHistory: existingRecord?.readIssuesHistory,
-      issueRatings: existingRecord?.issueRatings,
-      comicVolume: existingRecord?.comicVolume ?? discoverItem?.comicVolume,
-      chaptersRead: existingRecord?.chaptersRead,
-      totalChapters: existingRecord?.totalChapters ?? discoverItem?.totalChapters,
-      volumesRead: existingRecord?.volumesRead,
-      totalVolumes: existingRecord?.totalVolumes ?? discoverItem?.totalVolumes,
-      mangaType: existingRecord?.mangaType ?? discoverItem?.mangaType,
-      mangaStatus: existingRecord?.mangaStatus ?? discoverItem?.mangaStatus,
-      externalUrl: existingRecord?.externalUrl ?? discoverItem?.externalUrl,
+      authors: authors.length > 0 ? authors : existingRecord?.authors ?? discoverItem?.authors,
+      narrators:
+        narrators.length > 0 ? narrators : existingRecord?.narrators ?? discoverItem?.narrators,
+      pagesRead: mediaType === 'book' ? pagesRead : undefined,
+      totalPages:
+        mediaType === 'book'
+          ? totalPages
+          : existingRecord?.totalPages ?? discoverItem?.totalPages,
+      listenedSeconds: mediaType === 'audiobook' ? listenedSeconds : undefined,
+      totalAudioSeconds:
+        mediaType === 'audiobook'
+          ? totalAudioSeconds
+          : existingRecord?.totalAudioSeconds ?? discoverItem?.totalAudioSeconds,
+      editionId: editionId ?? existingRecord?.editionId,
+      editionFormat: editionFormat ?? existingRecord?.editionFormat,
+      isbn: isbn ?? existingRecord?.isbn,
+      seriesName: seriesName ?? existingRecord?.seriesName ?? discoverItem?.seriesName,
+      seriesPosition:
+        seriesPosition ?? existingRecord?.seriesPosition ?? discoverItem?.seriesPosition,
+      seriesBooksCount:
+        seriesBooksCount ?? existingRecord?.seriesBooksCount ?? discoverItem?.seriesBooksCount,
+      publisher: publisher ?? existingRecord?.publisher ?? discoverItem?.publisher,
+      comicCategory: comicCategory ?? existingRecord?.comicCategory ?? discoverItem?.comicCategory,
+      totalIssues:
+        mediaType === 'comic'
+          ? totalIssues
+          : existingRecord?.totalIssues ?? discoverItem?.totalIssues,
+      readIssueKeys: mediaType === 'comic' ? Array.from(readIssueKeys) : undefined,
+      readIssuesHistory:
+        mediaType === 'comic' && Object.keys(readIssuesHistory).length > 0
+          ? readIssuesHistory
+          : undefined,
+      issueRatings:
+        mediaType === 'comic' && Object.keys(issueRatings).length > 0 ? issueRatings : undefined,
+      comicVolume: comicVolume ?? existingRecord?.comicVolume ?? discoverItem?.comicVolume,
+      chaptersRead: mediaType === 'manga' ? chaptersRead : undefined,
+      totalChapters:
+        mediaType === 'manga'
+          ? totalChapters
+          : existingRecord?.totalChapters ?? discoverItem?.totalChapters,
+      volumesRead: mediaType === 'manga' ? volumesRead : undefined,
+      totalVolumes:
+        mediaType === 'manga'
+          ? totalVolumes
+          : existingRecord?.totalVolumes ?? discoverItem?.totalVolumes,
+      mangaType: mangaType ?? existingRecord?.mangaType ?? discoverItem?.mangaType,
+      mangaStatus: mangaStatus ?? existingRecord?.mangaStatus ?? discoverItem?.mangaStatus,
+      externalUrl: externalUrl ?? existingRecord?.externalUrl ?? discoverItem?.externalUrl,
 
       notes: notes.trim(),
     };
@@ -1391,7 +1831,7 @@ function TrackModalFormContent({
     );
   };
 
-  const posterUrl = getMediaCoverUrl(posterPath, 'w342');
+  const posterUrl = getMediaCoverUrl(resolvedPosterPath, 'w342');
   const currentScoreLabel =
     MAL_SCORES.find((s) => s.score === score)?.label || 'Select Score';
   const startedIsoForLabel = combineDateAndTimeToIso(startedAt, startedTime, dateFormat);
@@ -1733,7 +2173,11 @@ function TrackModalFormContent({
                 <Image source={{ uri: posterUrl }} style={styles.poster} contentFit="cover" />
               ) : (
                 <View style={[styles.poster, styles.posterFallback]}>
-                  <Ionicons name="film-outline" size={24 * textScale} color={colors.textSecondary} />
+                  <Ionicons
+                    name={MEDIA_TYPE_META[mediaType]?.iconName || 'film-outline'}
+                    size={24 * textScale}
+                    color={colors.textSecondary}
+                  />
                 </View>
               )}
             </View>
@@ -1789,6 +2233,30 @@ function TrackModalFormContent({
                 {mediaType === 'movie' && runtimeMinutes ? (
                   <Text style={[styles.metaText, { color: colors.textSecondary, fontSize: 12 * textScale }]} selectable={true}>
                     {formatRuntime(runtimeMinutes)}
+                  </Text>
+                ) : null}
+
+                {mediaType === 'book' && totalPages ? (
+                  <Text style={[styles.metaText, { color: colors.textSecondary, fontSize: 12 * textScale }]} selectable={true}>
+                    {totalPages} pgs
+                  </Text>
+                ) : null}
+
+                {mediaType === 'audiobook' && totalAudioSeconds ? (
+                  <Text style={[styles.metaText, { color: colors.textSecondary, fontSize: 12 * textScale }]} selectable={true}>
+                    {formatAudioDuration(totalAudioSeconds)}
+                  </Text>
+                ) : null}
+
+                {mediaType === 'comic' && totalIssues ? (
+                  <Text style={[styles.metaText, { color: colors.textSecondary, fontSize: 12 * textScale }]} selectable={true}>
+                    {totalIssues} issues
+                  </Text>
+                ) : null}
+
+                {mediaType === 'manga' && (totalChapters || totalVolumes) ? (
+                  <Text style={[styles.metaText, { color: colors.textSecondary, fontSize: 12 * textScale }]} selectable={true}>
+                    {totalChapters ? `${totalChapters} ch` : `${totalVolumes} vol`}
                   </Text>
                 ) : null}
 
@@ -2855,15 +3323,38 @@ function TrackModalFormContent({
               </View>
             )}
 
-            {overview ? (
+            {!isTmdbMediaType(mediaType) && (
+              <NonVideoMetadataBlock
+                mediaType={mediaType}
+                isLoading={isLoadingProviderDetails}
+                authors={authors}
+                narrators={narrators}
+                publisher={publisher}
+                imprint={comicSeriesDetail?.imprint?.name}
+                seriesName={seriesName}
+                seriesPosition={seriesPosition}
+                seriesBooksCount={seriesBooksCount}
+                editionFormat={editionFormat}
+                isbn={isbn}
+                comicCategory={comicCategory}
+                comicSeriesStatus={comicSeriesDetail?.status}
+                mangaType={mangaType}
+                mangaStatus={mangaStatus}
+                genres={resolvedGenres}
+                externalUrl={externalUrl}
+              />
+            )}
+
+            {resolvedOverview ? (
               <View style={[styles.synopsisContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-                <Text
+                <RichDescriptionText
+                  text={resolvedOverview}
+                  expanded={overviewExpanded}
                   style={[styles.synopsisText, { fontSize: synopsisFontSize, color: colors.text }]}
-                  numberOfLines={overviewExpanded ? undefined : 3}
-                  selectable={true}>
-                  {overview}
-                </Text>
-                {overview.length > 140 ? (
+                  linkColor={colors.primary}
+                  numberOfLinesWhenCollapsed={4}
+                />
+                {resolvedOverview.length > 140 ? (
                   <Pressable
                     onPress={() => setOverviewExpanded(!overviewExpanded)}
                     style={styles.expandOverviewBtn}>
@@ -3184,7 +3675,7 @@ function TrackModalFormContent({
                         styles.dualStatusCardTitle,
                         { color: isAlsoPlanned ? '#c084fc' : colors.text },
                       ]}>
-                      Also on Plan to Watch
+                      Also on {getStatusLabel('plan_to_watch', mediaType)}
                     </Text>
                     {isAlsoPlanned && (
                       <View style={styles.dualStatusPill}>
@@ -3195,6 +3686,10 @@ function TrackModalFormContent({
                   <Text style={[styles.dualStatusCardDesc, { color: colors.textSecondary }]}>
                     {mediaType === 'tv'
                       ? 'Keep completed stats while queueing up for upcoming seasons or future rewatching.'
+                      : mediaType === 'audiobook'
+                      ? 'Keep completed stats while queueing this audiobook on Plan to Listen for a future relisten.'
+                      : mediaType === 'book' || mediaType === 'comic' || mediaType === 'manga'
+                      ? 'Keep completed stats while queueing this title on Plan to Read for a future reread.'
                       : 'Keep completed stats while queueing this movie on Plan to Watch for a future rewatch.'}
                   </Text>
                 </View>
@@ -3239,12 +3734,16 @@ function TrackModalFormContent({
                 <Text style={[styles.dualStatusPromptTitle, { color: colors.text }]}>
                   {mediaType === 'tv'
                     ? 'Finished current seasons?'
+                    : mediaType === 'audiobook'
+                    ? 'Already listened & planning a relisten?'
+                    : mediaType === 'book' || mediaType === 'comic' || mediaType === 'manga'
+                    ? 'Already read & planning a reread?'
                     : 'Already watched & planning a rewatch?'}
                 </Text>
                 <Text style={[styles.dualStatusPromptDesc, { color: colors.textSecondary }]}>
                   {mediaType === 'tv'
                     ? 'Mark as both Completed and Plan to Watch at the same time.'
-                    : 'Keep it in Plan to Watch while also counting it as Completed.'}
+                    : `Keep it in ${getStatusLabel('plan_to_watch', mediaType)} while also counting it as Completed.`}
                 </Text>
               </View>
               <Ionicons name="arrow-forward" size={16} color="#3b82f6" />
@@ -3927,7 +4426,13 @@ function TrackModalFormContent({
               <View style={styles.datesHeaderLeft}>
                 <Ionicons name="calendar" size={18} color={colors.primary} />
                 <View>
-                  <Text style={[styles.datesCardTitle, { color: colors.text }]}>Watch Dates ({dateFormat})</Text>
+                  <Text style={[styles.datesCardTitle, { color: colors.text }]}>
+                    {mediaType === 'audiobook'
+                      ? `Listening Dates (${dateFormat})`
+                      : mediaType === 'book' || mediaType === 'comic' || mediaType === 'manga'
+                      ? `Reading Dates (${dateFormat})`
+                      : `Watch Dates (${dateFormat})`}
+                  </Text>
                   {durationLabel ? (
                     <Text style={[styles.durationSummaryText, { color: colors.primary }]}>{durationLabel}</Text>
                   ) : (
@@ -4363,7 +4868,15 @@ function TrackModalFormContent({
             style={[styles.notesInput, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder, color: colors.text }]}
             value={notes}
             onChangeText={setNotes}
-            placeholder="e.g. Favorite moments, thoughts, watched with..."
+            placeholder={
+              mediaType === 'book'
+                ? 'e.g. Favorite passages, thoughts, book club notes...'
+                : mediaType === 'audiobook'
+                ? 'e.g. Favorite moments, narrator thoughts...'
+                : mediaType === 'comic' || mediaType === 'manga'
+                ? 'e.g. Favorite arcs, issues, art notes...'
+                : 'e.g. Favorite moments, thoughts, watched with...'
+            }
             placeholderTextColor={colors.textMuted}
             multiline
             numberOfLines={4}
@@ -4468,11 +4981,48 @@ function TrackModalFormContent({
               {renderStatusSelector()}
               {renderScoreSelector()}
               {mediaType === 'movie' && renderMovieSection()}
+              {mediaType === 'book' && (
+                <BookProgressSection
+                  pagesRead={pagesRead}
+                  totalPages={totalPages}
+                  editions={bookDetail?.editions || []}
+                  selectedEditionId={editionId}
+                  onSelectEdition={handleSelectBookEdition}
+                  onChangePagesRead={handleBookPagesChange}
+                  onMarkFinished={() => {
+                    if (totalPages) handleBookPagesChange(totalPages);
+                  }}
+                />
+              )}
+              {mediaType === 'audiobook' && (
+                <AudiobookProgressSection
+                  listenedSeconds={listenedSeconds}
+                  totalAudioSeconds={totalAudioSeconds}
+                  editions={bookDetail?.audiobookEditions || []}
+                  selectedEditionId={editionId}
+                  onSelectEdition={handleSelectAudiobookEdition}
+                  onChangeSeconds={handleAudiobookSecondsChange}
+                  onOpenTimePicker={() => setShowAudioTimePicker(true)}
+                  onMarkFinished={() => {
+                    if (totalAudioSeconds) handleAudiobookSecondsChange(totalAudioSeconds);
+                  }}
+                />
+              )}
+              {mediaType === 'manga' && (
+                <MangaProgressSection
+                  chaptersRead={chaptersRead}
+                  totalChapters={totalChapters}
+                  volumesRead={volumesRead}
+                  totalVolumes={totalVolumes}
+                  onChangeChapters={handleMangaChaptersChange}
+                  onChangeVolumes={handleMangaVolumesChange}
+                />
+              )}
               {renderDatesSection()}
               {renderNotesAndActions()}
             </ScrollView>
 
-            {/* Right Pane (Rich Info, Cast, TV Episodes Checklist) */}
+            {/* Right Pane (Rich Info, Cast, TV Episodes / Comic Issues Checklist) */}
             <ScrollView
               style={styles.tabletRightPane}
               contentContainerStyle={[styles.tabletPaneContent, { padding: Math.round(24 * modalPaddingScale) }]}
@@ -4481,6 +5031,21 @@ function TrackModalFormContent({
               showsVerticalScrollIndicator={true}>
               {renderRichInfo()}
               {mediaType === 'tv' && renderTvSection()}
+              {mediaType === 'comic' && (
+                <ComicIssuesSection
+                  issues={comicIssues}
+                  totalIssues={totalIssues}
+                  readIssueKeys={readIssueKeys}
+                  issueRatings={issueRatings}
+                  hasMoreIssues={comicHasMoreIssues}
+                  isLoadingMore={isLoadingMoreIssues}
+                  onLoadMore={() => void handleLoadMoreComicIssues()}
+                  onToggleIssue={handleToggleComicIssue}
+                  onOpenIssueDetail={(iss) => setSelectedComicIssue(iss)}
+                  onMarkAllLoaded={handleMarkLoadedComicIssues}
+                  onClearAll={handleClearComicIssues}
+                />
+              )}
             </ScrollView>
           </View>
         ) : (
@@ -4498,6 +5063,58 @@ function TrackModalFormContent({
             {renderStatusSelector()}
             {mediaType === 'tv' && renderTvSection()}
             {mediaType === 'movie' && renderMovieSection()}
+            {mediaType === 'book' && (
+              <BookProgressSection
+                pagesRead={pagesRead}
+                totalPages={totalPages}
+                editions={bookDetail?.editions || []}
+                selectedEditionId={editionId}
+                onSelectEdition={handleSelectBookEdition}
+                onChangePagesRead={handleBookPagesChange}
+                onMarkFinished={() => {
+                  if (totalPages) handleBookPagesChange(totalPages);
+                }}
+              />
+            )}
+            {mediaType === 'audiobook' && (
+              <AudiobookProgressSection
+                listenedSeconds={listenedSeconds}
+                totalAudioSeconds={totalAudioSeconds}
+                editions={bookDetail?.audiobookEditions || []}
+                selectedEditionId={editionId}
+                onSelectEdition={handleSelectAudiobookEdition}
+                onChangeSeconds={handleAudiobookSecondsChange}
+                onOpenTimePicker={() => setShowAudioTimePicker(true)}
+                onMarkFinished={() => {
+                  if (totalAudioSeconds) handleAudiobookSecondsChange(totalAudioSeconds);
+                }}
+              />
+            )}
+            {mediaType === 'comic' && (
+              <ComicIssuesSection
+                issues={comicIssues}
+                totalIssues={totalIssues}
+                readIssueKeys={readIssueKeys}
+                issueRatings={issueRatings}
+                hasMoreIssues={comicHasMoreIssues}
+                isLoadingMore={isLoadingMoreIssues}
+                onLoadMore={() => void handleLoadMoreComicIssues()}
+                onToggleIssue={handleToggleComicIssue}
+                onOpenIssueDetail={(iss) => setSelectedComicIssue(iss)}
+                onMarkAllLoaded={handleMarkLoadedComicIssues}
+                onClearAll={handleClearComicIssues}
+              />
+            )}
+            {mediaType === 'manga' && (
+              <MangaProgressSection
+                chaptersRead={chaptersRead}
+                totalChapters={totalChapters}
+                volumesRead={volumesRead}
+                totalVolumes={totalVolumes}
+                onChangeChapters={handleMangaChaptersChange}
+                onChangeVolumes={handleMangaVolumesChange}
+              />
+            )}
             {renderScoreSelector()}
             {renderDatesSection()}
             {renderNotesAndActions()}
@@ -4832,6 +5449,45 @@ function TrackModalFormContent({
           handleSecondsChange(totalSec);
           setShowMovieTimePicker(false);
         }}
+      />
+
+      {/* Dedicated Keypad Duration Picker Modal for Audiobook Timestamp */}
+      <MovieDurationPickerModal
+        visible={showAudioTimePicker}
+        initialTotalSeconds={listenedSeconds}
+        maxRuntimeMinutes={totalAudioSeconds ? Math.ceil(totalAudioSeconds / 60) : null}
+        onClose={() => setShowAudioTimePicker(false)}
+        onConfirm={(totalSec) => {
+          handleAudiobookSecondsChange(totalSec);
+          setShowAudioTimePicker(false);
+        }}
+      />
+
+      {/* Metron Comic Issue Detail Modal */}
+      <ComicIssueDetailModal
+        visible={selectedComicIssue !== null}
+        issue={selectedComicIssue}
+        seriesTitle={title}
+        isRead={selectedComicIssue ? readIssueKeys.has(String(selectedComicIssue.id)) : false}
+        userRating={
+          selectedComicIssue ? issueRatings[String(selectedComicIssue.id)] || 0 : 0
+        }
+        onToggleRead={() => {
+          if (selectedComicIssue) handleToggleComicIssue(selectedComicIssue);
+        }}
+        onUpdateRating={(newRating) => {
+          if (!selectedComicIssue) return;
+          const issKey = String(selectedComicIssue.id);
+          setIssueRatings((prev) => {
+            if (newRating >= 1 && newRating <= 10) {
+              return { ...prev, [issKey]: newRating };
+            }
+            const next = { ...prev };
+            delete next[issKey];
+            return next;
+          });
+        }}
+        onClose={() => setSelectedComicIssue(null)}
       />
 
       {/* Release Reminder Configuration Modal */}

@@ -915,6 +915,43 @@ export const MetronService = {
   },
 
   /**
+   * Fetch Issue #1 covers matching a series name query in 1 cached request
+   * so comic search results on Discover can display series cover art.
+   */
+  async searchIssueCovers(
+    query: string,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<Record<number, string>> {
+    const trimmedQuery = query.trim();
+    const trimmedToken = token.trim();
+    if (!trimmedQuery || !trimmedToken) return {};
+    try {
+      const res = await scheduler.executeCached<MetronPaginatedResponse<MetronBaseIssue>>({
+        path: 'issue/',
+        params: { series_name: trimmedQuery, number: '1' },
+        token: trimmedToken,
+        lane: 'interactive',
+        ttlMs: METRON_CACHE_TTL.SEARCH,
+        skipCacheWhenEmpty: true,
+        signal,
+      });
+      if (res.status < 200 || res.status >= 300 || !res.data?.results) {
+        return {};
+      }
+      const map: Record<number, string> = {};
+      for (const issue of res.data.results) {
+        if (issue?.series?.id && issue.image && !map[issue.series.id]) {
+          map[issue.series.id] = issue.image;
+        }
+      }
+      return map;
+    } catch {
+      return {};
+    }
+  },
+
+  /**
    * Fetch series details by numeric Metron series ID.
    */
   async getSeriesDetails(
