@@ -60,13 +60,56 @@ export interface MetronSeriesDetail {
   year_end?: number | null;
   desc?: string;
   issue_count?: number;
+  language?: string | null;
   genres?: { id: number; name: string }[];
   status?: string;
   publisher?: { id: number; name: string } | null;
   imprint?: { id: number; name: string } | null;
   series_type?: { id: number; name: string } | null;
   associated?: { id: number; series: string }[];
+  resource_url?: string | null;
   modified?: string;
+}
+
+export interface MetronCreatorDetail {
+  id: number;
+  name: string;
+  birth?: string | null;
+  death?: string | null;
+  desc?: string;
+  image?: string | null;
+  alias?: string[];
+  resource_url?: string | null;
+}
+
+export interface MetronCharacterDetail {
+  id: number;
+  name: string;
+  alias?: string[];
+  desc?: string;
+  image?: string | null;
+  creators?: { id: number; name: string }[];
+  teams?: { id: number; name: string }[];
+  universes?: { id: number; name: string }[];
+  resource_url?: string | null;
+}
+
+export interface MetronPublisherDetail {
+  id: number;
+  name: string;
+  founded?: number | null;
+  country?: string | null;
+  desc?: string;
+  image?: string | null;
+  resource_url?: string | null;
+}
+
+export interface MetronArcDetail {
+  id: number;
+  name: string;
+  desc?: string;
+  image?: string | null;
+  resource_url?: string | null;
 }
 
 export interface MetronBaseIssue {
@@ -95,6 +138,8 @@ export interface MetronIssueDetail {
   storyTitles: string[]; // Raw JSON `name` (array of story titles)
   desc?: string;
   page: number | null;
+  price?: string | null;
+  sku?: string | null;
   rating?: { id: number; name: string } | null;
   coverDate: string | null;
   storeDate: string | null;
@@ -102,12 +147,22 @@ export interface MetronIssueDetail {
   image: string | null;
   isbn?: string | null;
   upc?: string | null;
+  series?: {
+    id: number;
+    name: string;
+    volume?: number;
+    year_began?: number | null;
+  } | null;
   credits?: {
     id: number;
     creator: string;
     role: { id: number; name: string }[];
   }[];
+  characters?: { id: number; name: string; modified?: string }[];
+  teams?: { id: number; name: string; modified?: string }[];
+  universes?: { id: number; name: string }[];
   arcs?: { id: number; name: string }[];
+  resourceUrl?: string | null;
   modified?: string;
 }
 
@@ -796,6 +851,66 @@ const scheduler = new MetronRequestScheduler();
 // Public Metron Service API
 // ============================================================================
 
+interface RawMetronIssue {
+  id: number;
+  number?: string;
+  issue?: string;
+  title?: string;
+  name?: string[];
+  desc?: string;
+  page?: number | null;
+  price?: string | null;
+  sku?: string | null;
+  rating?: { id: number; name: string } | null;
+  cover_date?: string | null;
+  store_date?: string | null;
+  image?: string | null;
+  isbn?: string | null;
+  upc?: string | null;
+  series?: {
+    id: number;
+    name: string;
+    volume?: number;
+    year_began?: number | null;
+  } | null;
+  credits?: { id: number; creator: string; role: { id: number; name: string }[] }[];
+  characters?: { id: number; name: string; modified?: string }[];
+  teams?: { id: number; name: string; modified?: string }[];
+  universes?: { id: number; name: string }[];
+  arcs?: { id: number; name: string }[];
+  resource_url?: string | null;
+  modified?: string;
+}
+
+function normalizeMetronIssueDetail(raw: RawMetronIssue): MetronIssueDetail {
+  return {
+    id: raw.id,
+    number: raw.number || '',
+    issue: raw.issue || '',
+    collectionTitle: raw.title || '',
+    storyTitles: Array.isArray(raw.name) ? raw.name : [],
+    desc: raw.desc,
+    page: typeof raw.page === 'number' ? raw.page : null,
+    price: raw.price ?? null,
+    sku: raw.sku ?? null,
+    rating: raw.rating ?? null,
+    coverDate: raw.cover_date ?? null,
+    storeDate: raw.store_date ?? null,
+    effectiveReleaseDate: raw.store_date ?? raw.cover_date ?? null,
+    image: raw.image ?? null,
+    isbn: raw.isbn ?? null,
+    upc: raw.upc ?? null,
+    series: raw.series ?? null,
+    credits: Array.isArray(raw.credits) ? raw.credits : [],
+    characters: Array.isArray(raw.characters) ? raw.characters : [],
+    teams: Array.isArray(raw.teams) ? raw.teams : [],
+    universes: Array.isArray(raw.universes) ? raw.universes : [],
+    arcs: Array.isArray(raw.arcs) ? raw.arcs : [],
+    resourceUrl: raw.resource_url ?? null,
+    modified: raw.modified,
+  };
+}
+
 export const MetronService = {
   /**
    * Read the last observed Metron quota & cooldown state without making a live request.
@@ -1024,6 +1139,16 @@ export const MetronService = {
   },
 
   /**
+   * Non-counting cache peek for cached individual issue metadata.
+   */
+  async peekIssueCache(issueId: number): Promise<MetronIssueDetail | null> {
+    if (!issueId) return null;
+    const { cacheKey } = buildMetronRequest(`issue/${issueId}/`);
+    const env = await readCacheEnvelope<RawMetronIssue>(cacheKey);
+    return env?.data ? normalizeMetronIssueDetail(env.data) : null;
+  },
+
+  /**
    * Fetch full detail for an individual issue (deferred until user taps an issue).
    */
   async getIssueDetails(
@@ -1033,25 +1158,6 @@ export const MetronService = {
   ): Promise<MetronIssueDetail | null> {
     const trimmedToken = token.trim();
     if (!issueId || !trimmedToken) return null;
-
-    interface RawMetronIssue {
-      id: number;
-      number?: string;
-      issue?: string;
-      title?: string;
-      name?: string[];
-      desc?: string;
-      page?: number | null;
-      rating?: { id: number; name: string } | null;
-      cover_date?: string | null;
-      store_date?: string | null;
-      image?: string | null;
-      isbn?: string | null;
-      upc?: string | null;
-      credits?: { id: number; creator: string; role: { id: number; name: string }[] }[];
-      arcs?: { id: number; name: string }[];
-      modified?: string;
-    }
 
     const res = await scheduler.executeCached<RawMetronIssue>({
       path: `issue/${issueId}/`,
@@ -1066,25 +1172,251 @@ export const MetronService = {
       throw new Error(`Metron issue detail failed (HTTP ${res.status})`);
     }
 
-    const raw = res.data;
-    return {
-      id: raw.id,
-      number: raw.number || '',
-      issue: raw.issue || '',
-      collectionTitle: raw.title || '',
-      storyTitles: Array.isArray(raw.name) ? raw.name : [],
-      desc: raw.desc,
-      page: typeof raw.page === 'number' ? raw.page : null,
-      rating: raw.rating ?? null,
-      coverDate: raw.cover_date ?? null,
-      storeDate: raw.store_date ?? null,
-      effectiveReleaseDate: raw.store_date ?? raw.cover_date ?? null,
-      image: raw.image ?? null,
-      isbn: raw.isbn ?? null,
-      upc: raw.upc ?? null,
-      credits: Array.isArray(raw.credits) ? raw.credits : [],
-      arcs: Array.isArray(raw.arcs) ? raw.arcs : [],
-      modified: raw.modified,
-    };
+    return normalizeMetronIssueDetail(res.data);
+  },
+
+  /**
+   * Fetch Metron publisher metadata (includes ISO-2 `country` code, founded year, logo).
+   */
+  async getPublisherDetails(
+    publisherId: number,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<MetronPublisherDetail | null> {
+    const trimmedToken = token.trim();
+    if (!publisherId || !trimmedToken) return null;
+    const res = await scheduler.executeCached<MetronPublisherDetail>({
+      path: `publisher/${publisherId}/`,
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.ISSUE_DETAIL,
+      signal,
+    });
+    if (res.status === 404) return null;
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`Metron publisher lookup failed (HTTP ${res.status})`);
+    }
+    return res.data;
+  },
+
+  /**
+   * Fetch comic creator bio, portrait, birth/death, and aliases on demand.
+   */
+  async getCreatorDetails(
+    creatorId: number,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<MetronCreatorDetail | null> {
+    const trimmedToken = token.trim();
+    if (!creatorId || !trimmedToken) return null;
+    const res = await scheduler.executeCached<MetronCreatorDetail>({
+      path: `creator/${creatorId}/`,
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.ISSUE_DETAIL,
+      signal,
+    });
+    if (res.status === 404) return null;
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`Metron creator lookup failed (HTTP ${res.status})`);
+    }
+    return res.data;
+  },
+
+  /**
+   * Fetch comic character bio, image, aliases, teams, creators, and universes on demand.
+   */
+  async getCharacterDetails(
+    characterId: number,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<MetronCharacterDetail | null> {
+    const trimmedToken = token.trim();
+    if (!characterId || !trimmedToken) return null;
+    const res = await scheduler.executeCached<MetronCharacterDetail>({
+      path: `character/${characterId}/`,
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.ISSUE_DETAIL,
+      signal,
+    });
+    if (res.status === 404) return null;
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`Metron character lookup failed (HTTP ${res.status})`);
+    }
+    return res.data;
+  },
+
+  /**
+   * Fetch comic story arc details on demand.
+   */
+  async getArcDetails(
+    arcId: number,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<MetronArcDetail | null> {
+    const trimmedToken = token.trim();
+    if (!arcId || !trimmedToken) return null;
+    const res = await scheduler.executeCached<MetronArcDetail>({
+      path: `arc/${arcId}/`,
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.ISSUE_DETAIL,
+      signal,
+    });
+    if (res.status === 404) return null;
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`Metron story arc lookup failed (HTTP ${res.status})`);
+    }
+    return res.data;
+  },
+
+  async getSeriesByPublisher(
+    publisherId: number,
+    token: string,
+    page: number = 1,
+    signal?: AbortSignal
+  ): Promise<MetronPaginatedResponse<MetronBaseSeries>> {
+    const trimmedToken = token.trim();
+    if (!publisherId || !trimmedToken) {
+      return { count: 0, next: null, previous: null, results: [] };
+    }
+    const res = await scheduler.executeCached<MetronPaginatedResponse<MetronBaseSeries>>({
+      path: 'series/',
+      params: { publisher_id: publisherId, page },
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.SEARCH,
+      listPrefix: `pub_series_${publisherId}`,
+      isPageOne: page === 1,
+      skipCacheWhenEmpty: true,
+      signal,
+    });
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`Metron publisher series failed (HTTP ${res.status})`);
+    }
+    return res.data;
+  },
+
+  async getSeriesByGenre(
+    genreName: string,
+    token: string,
+    page: number = 1,
+    signal?: AbortSignal
+  ): Promise<MetronPaginatedResponse<MetronBaseSeries>> {
+    const trimmedToken = token.trim();
+    const cleanGenre = genreName.trim();
+    if (!cleanGenre || !trimmedToken) {
+      return { count: 0, next: null, previous: null, results: [] };
+    }
+    const res = await scheduler.executeCached<MetronPaginatedResponse<MetronBaseSeries>>({
+      path: 'series/',
+      params: { genre: cleanGenre, page },
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.SEARCH,
+      listPrefix: `genre_series_${cleanGenre.toLowerCase()}`,
+      isPageOne: page === 1,
+      skipCacheWhenEmpty: true,
+      signal,
+    });
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`Metron genre series failed (HTTP ${res.status})`);
+    }
+    return res.data;
+  },
+
+  async getCreatorIssues(
+    creatorId: number,
+    token: string,
+    page: number = 1,
+    signal?: AbortSignal
+  ): Promise<MetronPaginatedResponse<MetronBaseIssue>> {
+    const trimmedToken = token.trim();
+    if (!creatorId || !trimmedToken) {
+      return { count: 0, next: null, previous: null, results: [] };
+    }
+    let res = await scheduler.executeCached<MetronPaginatedResponse<MetronBaseIssue>>({
+      path: `creator/${creatorId}/issue_list/`,
+      params: { page },
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.ISSUE_DETAIL,
+      listPrefix: `creator_issues_${creatorId}`,
+      isPageOne: page === 1,
+      skipCacheWhenEmpty: true,
+      signal,
+    });
+    if (res.status === 404) {
+      res = await scheduler.executeCached<MetronPaginatedResponse<MetronBaseIssue>>({
+        path: 'issue/',
+        params: { creators_id: creatorId, page },
+        token: trimmedToken,
+        lane: 'interactive',
+        ttlMs: METRON_CACHE_TTL.ISSUE_DETAIL,
+        listPrefix: `creator_issues_fb_${creatorId}`,
+        isPageOne: page === 1,
+        skipCacheWhenEmpty: true,
+        signal,
+      });
+    }
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`Metron creator issues failed (HTTP ${res.status})`);
+    }
+    return res.data;
+  },
+
+  async getCharacterIssues(
+    characterId: number,
+    token: string,
+    page: number = 1,
+    signal?: AbortSignal
+  ): Promise<MetronPaginatedResponse<MetronBaseIssue>> {
+    const trimmedToken = token.trim();
+    if (!characterId || !trimmedToken) {
+      return { count: 0, next: null, previous: null, results: [] };
+    }
+    const res = await scheduler.executeCached<MetronPaginatedResponse<MetronBaseIssue>>({
+      path: `character/${characterId}/issue_list/`,
+      params: { page },
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.ISSUE_DETAIL,
+      listPrefix: `char_issues_${characterId}`,
+      isPageOne: page === 1,
+      skipCacheWhenEmpty: true,
+      signal,
+    });
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`Metron character issues failed (HTTP ${res.status})`);
+    }
+    return res.data;
+  },
+
+  async getArcIssues(
+    arcId: number,
+    token: string,
+    page: number = 1,
+    signal?: AbortSignal
+  ): Promise<MetronPaginatedResponse<MetronBaseIssue>> {
+    const trimmedToken = token.trim();
+    if (!arcId || !trimmedToken) {
+      return { count: 0, next: null, previous: null, results: [] };
+    }
+    const res = await scheduler.executeCached<MetronPaginatedResponse<MetronBaseIssue>>({
+      path: `arc/${arcId}/issue_list/`,
+      params: { page },
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.ISSUE_DETAIL,
+      listPrefix: `arc_issues_${arcId}`,
+      isPageOne: page === 1,
+      skipCacheWhenEmpty: true,
+      signal,
+    });
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`Metron arc issues failed (HTTP ${res.status})`);
+    }
+    return res.data;
   },
 };

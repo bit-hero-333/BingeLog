@@ -40,9 +40,21 @@ import {
   MediaTrailerInfo,
 } from '@/types/media';
 import { TMDBService } from '@/services/tmdb';
-import { HardcoverService, HardcoverBookDetail, HardcoverEditionInfo } from '@/services/hardcover';
-import { MetronService, MetronSeriesDetail, MetronBaseIssue, detectSeriesCategory } from '@/services/metron';
-import { MangaUpdatesService } from '@/services/mangaUpdates';
+import {
+  HardcoverService,
+  HardcoverBookDetail,
+  HardcoverEditionInfo,
+  HardcoverPlatformLink,
+} from '@/services/hardcover';
+import {
+  MetronService,
+  MetronSeriesDetail,
+  MetronBaseIssue,
+  MetronPublisherDetail,
+  MetronIssueDetail,
+  detectSeriesCategory,
+} from '@/services/metron';
+import { MangaUpdatesService, MangaUpdatesSeriesDetail } from '@/services/mangaUpdates';
 import {
   isTmdbMediaType,
   getMediaCoverUrl,
@@ -86,7 +98,6 @@ import { ReleaseReminderModal } from '@/components/ReleaseReminderModal';
 import { RichDescriptionText } from '@/components/RichDescriptionText';
 import { ComicIssueDetailModal } from '@/components/ComicIssueDetailModal';
 import {
-  NonVideoMetadataBlock,
   BookProgressSection,
   AudiobookProgressSection,
   ComicIssuesSection,
@@ -110,6 +121,7 @@ interface FormContentProps {
   onClose: () => void;
   onSave: (record: TrackedItem) => void;
   onRemove?: (id: number, mediaType: MediaType) => void;
+  onSwitchMedia: (media: TMDBMediaItem | DiscoverMediaItem) => void;
 }
 
 const HOLD_MONTH_NAMES = [
@@ -135,6 +147,7 @@ function TrackModalFormContent({
   onClose,
   onSave,
   onRemove,
+  onSwitchMedia,
 }: FormContentProps) {
   const router = useRouter();
   const {
@@ -278,41 +291,7 @@ function TrackModalFormContent({
   const overview = item.overview || '';
 
 
-  // Detailed TMDB media info state
-  const [detailedInfo, setDetailedInfo] = useState<DetailedMediaInfo | null>(null);
-  const displayOriginCountry = detailedInfo?.originCountry || existingRecord?.originCountry || (item as any)?.originCountry || (item as any)?.origin_country?.[0];
-  const [overviewExpanded, setOverviewExpanded] = useState(false);
-  const [localShowAllCast, setLocalShowAllCast] = useState(showAllCast);
-
-  // Selected Entity for Slide-up Sheet (Actors, Studios, Genres)
-  const [selectedEntity, setSelectedEntity] = useState<EntitySelection | null>(null);
-
-  // Media metadata state (episodes, seasons, runtime)
-  const [totalEpisodes, setTotalEpisodes] = useState<number | null>(
-    existingRecord?.totalEpisodes ??
-      (item as TMDBMediaItem).number_of_episodes ??
-      null
-  );
-  const [totalSeasons, setTotalSeasons] = useState<number | null>(
-    existingRecord?.totalSeasons ??
-      (item as TMDBMediaItem).number_of_seasons ??
-      null
-  );
-  const [seasons, setSeasons] = useState<SeasonInfo[]>(
-    existingRecord?.seasons || []
-  );
-  const [runtimeMinutes, setRuntimeMinutes] = useState<number | null>(
-    existingRecord?.runtimeMinutes ??
-      (item as TMDBMediaItem).runtime ??
-      null
-  );
-  const [isLoadingDetails, setIsLoadingDetails] = useState(
-    Boolean(apiKey && isTmdbMediaType(mediaType))
-  );
-  const [trailers, setTrailers] = useState<MediaTrailerInfo[]>([]);
-  const [isLoadingTrailers, setIsLoadingTrailers] = useState<boolean>(false);
-
-  // Non-TMDB provider detail & progress states (Phase 3)
+  // Non-TMDB provider detail & progress states (Phase 3 + Unified Details)
   const [resolvedPosterPath, setResolvedPosterPath] = useState<string | null>(posterPath || null);
   const [resolvedOverview, setResolvedOverview] = useState<string>(overview);
   const [resolvedGenres, setResolvedGenres] = useState<string[]>(
@@ -351,6 +330,9 @@ function TrackModalFormContent({
     existingRecord?.editionFormat
   );
   const [isbn, setIsbn] = useState<string | undefined>(existingRecord?.isbn);
+  const [seriesId, setSeriesId] = useState<number | null>(
+    existingRecord?.seriesId ?? discoverItem?.seriesId ?? null
+  );
   const [seriesName, setSeriesName] = useState<string | undefined>(
     existingRecord?.seriesName ?? discoverItem?.seriesName
   );
@@ -364,6 +346,8 @@ function TrackModalFormContent({
 
   // Comics (Metron)
   const [comicSeriesDetail, setComicSeriesDetail] = useState<MetronSeriesDetail | null>(null);
+  const [comicPublisherDetail, setComicPublisherDetail] = useState<MetronPublisherDetail | null>(null);
+  const [comicIssueOneDetail, setComicIssueOneDetail] = useState<MetronIssueDetail | null>(null);
   const [comicIssues, setComicIssues] = useState<MetronBaseIssue[]>([]);
   const [comicIssuesPage, setComicIssuesPage] = useState(1);
   const [comicHasMoreIssues, setComicHasMoreIssues] = useState(false);
@@ -392,6 +376,10 @@ function TrackModalFormContent({
   );
 
   // Manga (MangaUpdates)
+  const [mangaDetail, setMangaDetail] = useState<MangaUpdatesSeriesDetail | null>(null);
+  const [mangaAuthorProfiles, setMangaAuthorProfiles] = useState<
+    Record<number, { imageUrl?: string | null }>
+  >({});
   const [chaptersRead, setChaptersRead] = useState<number>(existingRecord?.chaptersRead ?? 0);
   const [totalChapters, setTotalChapters] = useState<number | null>(
     existingRecord?.totalChapters ?? discoverItem?.totalChapters ?? null
@@ -406,6 +394,53 @@ function TrackModalFormContent({
   const [mangaStatus, setMangaStatus] = useState<string | undefined>(
     existingRecord?.mangaStatus ?? discoverItem?.mangaStatus
   );
+
+  // Cross-provider Hardcover buy/storefront links (for Comics & Manga when Hardcover token exists)
+  const [crossProviderLinks, setCrossProviderLinks] = useState<{
+    hardcoverUrl?: string;
+    links: HardcoverPlatformLink[];
+  } | null>(null);
+
+  // Detailed TMDB media info state
+  const [detailedInfo, setDetailedInfo] = useState<DetailedMediaInfo | null>(null);
+  const displayOriginCountry =
+    detailedInfo?.originCountry ||
+    bookDetail?.originCountry ||
+    comicPublisherDetail?.country ||
+    mangaDetail?.originCountry ||
+    existingRecord?.originCountry ||
+    (item as any)?.originCountry ||
+    (item as any)?.origin_country?.[0];
+  const [overviewExpanded, setOverviewExpanded] = useState(false);
+  const [localShowAllCast, setLocalShowAllCast] = useState(showAllCast);
+
+  // Selected Entity for Slide-up Sheet (Actors, Studios, Genres)
+  const [selectedEntity, setSelectedEntity] = useState<EntitySelection | null>(null);
+
+  // Media metadata state (episodes, seasons, runtime)
+  const [totalEpisodes, setTotalEpisodes] = useState<number | null>(
+    existingRecord?.totalEpisodes ??
+      (item as TMDBMediaItem).number_of_episodes ??
+      null
+  );
+  const [totalSeasons, setTotalSeasons] = useState<number | null>(
+    existingRecord?.totalSeasons ??
+      (item as TMDBMediaItem).number_of_seasons ??
+      null
+  );
+  const [seasons, setSeasons] = useState<SeasonInfo[]>(
+    existingRecord?.seasons || []
+  );
+  const [runtimeMinutes, setRuntimeMinutes] = useState<number | null>(
+    existingRecord?.runtimeMinutes ??
+      (item as TMDBMediaItem).runtime ??
+      null
+  );
+  const [isLoadingDetails, setIsLoadingDetails] = useState(
+    Boolean(apiKey && isTmdbMediaType(mediaType))
+  );
+  const [trailers, setTrailers] = useState<MediaTrailerInfo[]>([]);
+  const [isLoadingTrailers, setIsLoadingTrailers] = useState<boolean>(false);
 
   // Granular episode tracking state: Set of "s{season}_e{episode}"
   const initialWatchedKeys = useMemo(() => {
@@ -817,11 +852,15 @@ function TrackModalFormContent({
           if (!isMounted || !details) return;
           setBookDetail(details);
           if (details.authors.length > 0) setAuthors(details.authors);
+          if (details.publishers.length > 0 && !publisher) {
+            setPublisher(details.publishers[0].name);
+          }
           if (details.description) setResolvedOverview(details.description);
           if (details.genres.length > 0) setResolvedGenres(details.genres);
           if (details.coverUrl && !resolvedPosterPath) setResolvedPosterPath(details.coverUrl);
           if (details.slug) setExternalUrl(`https://hardcover.app/books/${details.slug}`);
           if (details.series) {
+            setSeriesId(details.series.seriesId);
             setSeriesName(details.series.seriesName);
             setSeriesPosition(details.series.position ?? null);
             setSeriesBooksCount(details.series.booksCount ?? null);
@@ -829,7 +868,8 @@ function TrackModalFormContent({
           if (mediaType === 'book') {
             if (!totalPages && details.pages) setTotalPages(details.pages);
             if (details.editions.length > 0 && !editionFormat) {
-              const firstPrint = details.editions.find((e) => e.pages && e.pages > 0);
+              const firstPrint =
+                details.editions.find((e) => e.pages && e.pages > 0) || details.editions[0];
               if (firstPrint) {
                 setEditionFormat(firstPrint.editionFormat || firstPrint.readingFormat);
                 setIsbn((prev) => prev || firstPrint.isbn13 || firstPrint.isbn10);
@@ -851,6 +891,7 @@ function TrackModalFormContent({
               if (!editionFormat) {
                 setEditionFormat(firstAudio.editionFormat || firstAudio.readingFormat || 'Audiobook');
               }
+              setIsbn((prev) => prev || firstAudio.isbn13 || firstAudio.isbn10 || firstAudio.asin);
             } else if (!totalAudioSeconds && details.audioSeconds) {
               setTotalAudioSeconds(details.audioSeconds);
             }
@@ -867,7 +908,7 @@ function TrackModalFormContent({
         MetronService.getSeriesDetails(id, metronApiToken, controller.signal),
         MetronService.getSeriesIssueList(id, metronApiToken, 1, false, controller.signal),
       ])
-        .then(([seriesRes, issuesRes]) => {
+        .then(async ([seriesRes, issuesRes]) => {
           if (!isMounted) return;
           if (seriesRes) {
             setComicSeriesDetail(seriesRes);
@@ -879,19 +920,56 @@ function TrackModalFormContent({
             if (seriesRes.genres && seriesRes.genres.length > 0) {
               setResolvedGenres(seriesRes.genres.map((g) => g.name));
             }
-            setExternalUrl(`https://metron.cloud/series/${id}/`);
+            setExternalUrl(seriesRes.resource_url || `https://metron.cloud/series/${id}/`);
+
+            if (seriesRes.publisher?.id) {
+              void MetronService.getPublisherDetails(
+                seriesRes.publisher.id,
+                metronApiToken,
+                controller.signal
+              )
+                .then((pubDetail) => {
+                  if (isMounted && pubDetail) setComicPublisherDetail(pubDetail);
+                })
+                .catch(() => {});
+            }
           }
           if (issuesRes) {
-            setComicIssues(issuesRes.results || []);
+            const list = issuesRes.results || [];
+            setComicIssues(list);
             setComicIssuesPage(1);
             setComicHasMoreIssues(Boolean(issuesRes.next));
-            const firstCover = (issuesRes.results || []).find((iss) => Boolean(iss.image))?.image;
+            const firstCover = list.find((iss) => Boolean(iss.image))?.image;
             if (firstCover && !resolvedPosterPath) {
               setResolvedPosterPath(firstCover);
             }
             if (typeof issuesRes.count === 'number' && issuesRes.count > 0 && !totalIssues) {
               setTotalIssues(issuesRes.count);
             }
+            const firstIssue = list[0];
+            if (firstIssue) {
+              const peeked = await MetronService.peekIssueCache(firstIssue.id);
+              if (peeked && isMounted) {
+                setComicIssueOneDetail(peeked);
+              } else if (!controller.signal.aborted) {
+                void MetronService.getIssueDetails(firstIssue.id, metronApiToken, controller.signal)
+                  .then((issDetail) => {
+                    if (isMounted && issDetail) setComicIssueOneDetail(issDetail);
+                  })
+                  .catch(() => {});
+              }
+            }
+          }
+          if (hardcoverApiToken && (seriesRes?.name || title)) {
+            void HardcoverService.findCrossProviderPurchaseLinks(
+              seriesRes?.name || title,
+              hardcoverApiToken,
+              { signal: controller.signal }
+            )
+              .then((linksRes) => {
+                if (isMounted && linksRes) setCrossProviderLinks(linksRes);
+              })
+              .catch(() => {});
           }
         })
         .catch(() => {
@@ -904,11 +982,33 @@ function TrackModalFormContent({
       MangaUpdatesService.getSeriesDetail(id, { signal: controller.signal })
         .then((detail) => {
           if (!isMounted || !detail) return;
-          if (detail.description) setResolvedOverview(detail.description);
+          setMangaDetail(detail);
+          if (detail.cleanDescription || detail.description) {
+            setResolvedOverview(detail.cleanDescription || detail.description);
+          }
           if (detail.genres.length > 0) setResolvedGenres(detail.genres);
           if (detail.coverUrl && !resolvedPosterPath) setResolvedPosterPath(detail.coverUrl);
           if (detail.authors.length > 0) {
             setAuthors(detail.authors.map((a) => a.name));
+            const uniqueAuthorIds = Array.from(
+              new Set(
+                detail.authors
+                  .map((a) => a.id)
+                  .filter((aid): aid is number => typeof aid === 'number' && aid > 0)
+              )
+            );
+            uniqueAuthorIds.forEach((aid) => {
+              void MangaUpdatesService.getAuthorProfile(aid, controller.signal)
+                .then((prof) => {
+                  if (isMounted && prof) {
+                    setMangaAuthorProfiles((prev) => ({
+                      ...prev,
+                      [aid]: { imageUrl: prof.imageUrl },
+                    }));
+                  }
+                })
+                .catch(() => {});
+            });
           }
           if (detail.publishers.length > 0) {
             const engOrOrig =
@@ -920,6 +1020,18 @@ function TrackModalFormContent({
           if (detail.status) setMangaStatus(detail.status);
           if (detail.type) setMangaType(detail.type);
           if (detail.url) setExternalUrl(detail.url);
+
+          if (hardcoverApiToken && (detail.title || title)) {
+            void HardcoverService.findCrossProviderPurchaseLinks(
+              detail.title || title,
+              hardcoverApiToken,
+              { signal: controller.signal }
+            )
+              .then((linksRes) => {
+                if (isMounted && linksRes) setCrossProviderLinks(linksRes);
+              })
+              .catch(() => {});
+          }
         })
         .catch(() => {
           // Non-fatal
@@ -1663,6 +1775,7 @@ function TrackModalFormContent({
       userScore: score,
 
       originCountry:
+        displayOriginCountry ||
         detailedInfo?.originCountry ||
         existingRecord?.originCountry ||
         (item as any)?.originCountry ||
@@ -1772,6 +1885,7 @@ function TrackModalFormContent({
       editionId: editionId ?? existingRecord?.editionId,
       editionFormat: editionFormat ?? existingRecord?.editionFormat,
       isbn: isbn ?? existingRecord?.isbn,
+      seriesId: seriesId ?? existingRecord?.seriesId ?? discoverItem?.seriesId ?? undefined,
       seriesName: seriesName ?? existingRecord?.seriesName ?? discoverItem?.seriesName,
       seriesPosition:
         seriesPosition ?? existingRecord?.seriesPosition ?? discoverItem?.seriesPosition,
@@ -1984,7 +2098,6 @@ function TrackModalFormContent({
   }, [seasons, totalEpisodes, localShowSpecials]);
 
   const rawCastList = detailedInfo?.cast || [];
-  const displayCast = localShowAllCast ? rawCastList : rawCastList.slice(0, 10);
 
   const effectiveMovieDate =
     detailedInfo?.regionalReleaseDate ||
@@ -2269,19 +2382,42 @@ function TrackModalFormContent({
                 {displayOriginCountry ? (
                   <CountryOriginBadge
                     countryCode={displayOriginCountry}
-                    onPress={() => {
-                      triggerHaptic('selection');
-                      const code = displayOriginCountry.toUpperCase();
-                      const name = getCountryName(code) || code;
-                      setActiveDiscoverFilter({
-                        type: 'country',
-                        id: code,
-                        name: `${name} (${code})`,
-                        code,
-                      });
-                      onClose();
-                      router.navigate('/');
-                    }}
+                    onPress={
+                      isTmdbMediaType(mediaType)
+                        ? () => {
+                            triggerHaptic('selection');
+                            const code = displayOriginCountry.toUpperCase();
+                            const name = getCountryName(code) || code;
+                            setActiveDiscoverFilter({
+                              provider: 'tmdb',
+                              mediaType,
+                              type: 'country',
+                              id: code,
+                              name: `${name} (${code})`,
+                              code,
+                            });
+                            onClose();
+                            router.navigate('/');
+                          }
+                        : mediaType === 'manga'
+                        ? () => {
+                            triggerHaptic('selection');
+                            const code = displayOriginCountry.toUpperCase();
+                            const name = getCountryName(code) || code;
+                            const typeFilter = mangaType || 'Manga';
+                            setActiveDiscoverFilter({
+                              provider: 'mangaupdates',
+                              mediaType: 'manga',
+                              type: 'country',
+                              id: code,
+                              name: `${typeFilter} (${name})`,
+                              code: typeFilter,
+                            });
+                            onClose();
+                            router.navigate('/');
+                          }
+                        : undefined
+                    }
                   />
                 ) : null}
 
@@ -3202,392 +3338,1241 @@ function TrackModalFormContent({
     );
   };
 
-  // 2. Rich Media Details (tagline, genres, synopsis, cast, creators)
-  const renderRichInfo = () => (
-    <>
-          <View style={[styles.richInfoSection, { borderBottomColor: colors.divider }]}>
-            {detailedInfo?.tagline ? (
-              <Text style={[styles.taglineText, { color: colors.textSecondary }]} selectable={true}>
-                &ldquo;{detailedInfo.tagline}&rdquo;
-              </Text>
-            ) : null}
+  // 2. Unified Rich Media Details (tagline, genres, series/trailers, synopsis, carousel, credits box, availability)
+  const renderNonVideoWhereToAccess = () => {
+    const isBookOrAudio = mediaType === 'book' || mediaType === 'audiobook';
+    const linksToShow: { label: string; url: string; sub?: string; group?: string }[] = [];
+    const seenUrls = new Set<string>();
 
-            {detailedInfo?.genres && detailedInfo.genres.length > 0 ? (
-              <View style={styles.genreChipsRow}>
-                {detailedInfo.genres.map((g) => (
+    const pushLink = (entry: { label: string; url: string; sub?: string; group?: string }) => {
+      if (!entry.url || seenUrls.has(entry.url)) return;
+      seenUrls.add(entry.url);
+      linksToShow.push(entry);
+    };
+
+    if (isBookOrAudio) {
+      (bookDetail?.platformLinks || []).forEach((pl) => {
+        pushLink({
+          label: pl.platformName,
+          url: pl.url,
+          group: pl.platformName === 'Hardcover' ? 'Source' : 'Read / Listen / Track',
+        });
+      });
+      if (externalUrl && !seenUrls.has(externalUrl)) {
+        pushLink({ label: 'Hardcover', url: externalUrl, group: 'Source' });
+      }
+    } else if (mediaType === 'manga') {
+      (mangaDetail?.publishers || [])
+        .filter((p) => p.url && p.type === 'English')
+        .forEach((p) => {
+          pushLink({
+            label: p.name,
+            url: p.url!,
+            sub: p.notes,
+            group: 'Official English Publishers',
+          });
+        });
+      (mangaDetail?.officialLinks || []).forEach((ol) => {
+        pushLink({
+          label: ol.label,
+          url: ol.url,
+          group: ol.group,
+        });
+      });
+      (crossProviderLinks?.links || []).forEach((cl) => {
+        pushLink({
+          label: cl.platformName,
+          url: cl.url,
+          group: 'Buy / Print Editions (via Hardcover)',
+        });
+      });
+      if (crossProviderLinks?.hardcoverUrl) {
+        pushLink({
+          label: 'Hardcover',
+          url: crossProviderLinks.hardcoverUrl,
+          group: 'Buy / Print Editions (via Hardcover)',
+        });
+      }
+      if (externalUrl) {
+        pushLink({ label: 'MangaUpdates', url: externalUrl, group: 'Source' });
+      }
+    } else if (mediaType === 'comic') {
+      (crossProviderLinks?.links || []).forEach((cl) => {
+        pushLink({
+          label: cl.platformName,
+          url: cl.url,
+          group: 'Buy / Collected Editions (via Hardcover)',
+        });
+      });
+      if (crossProviderLinks?.hardcoverUrl) {
+        pushLink({
+          label: 'Hardcover',
+          url: crossProviderLinks.hardcoverUrl,
+          group: 'Buy / Collected Editions (via Hardcover)',
+        });
+      }
+      if (externalUrl) {
+        pushLink({ label: 'Metron', url: externalUrl, group: 'Source' });
+      }
+    }
+
+    if (linksToShow.length === 0 && !isbn) return null;
+
+    const sectionHeading =
+      mediaType === 'audiobook'
+        ? 'Where to Listen & Buy'
+        : mediaType === 'book'
+        ? 'Where to Read & Buy'
+        : mediaType === 'manga'
+        ? 'Where to Read & Buy'
+        : 'Source & Editions';
+
+    const grouped = new Map<string, { label: string; url: string; sub?: string }[]>();
+    linksToShow.forEach((l) => {
+      const g = l.group || 'Links';
+      const arr = grouped.get(g) || [];
+      arr.push(l);
+      grouped.set(g, arr);
+    });
+
+    return (
+      <View style={[styles.streamingSection, { borderTopColor: colors.divider }]}>
+        <View style={styles.subSectionHeaderRow}>
+          <View style={styles.streamingTitleGroup}>
+            <Ionicons
+              name={mediaType === 'audiobook' ? 'headset-outline' : 'book-outline'}
+              size={14}
+              color={colors.primary}
+            />
+            <Text style={[styles.subSectionTitle, { color: colors.textSecondary, marginBottom: 0 }]}>
+              {sectionHeading}
+            </Text>
+          </View>
+        </View>
+
+        <View style={{ marginTop: 10, gap: 10 }}>
+          {Array.from(grouped.entries()).map(([groupName, entries]) => (
+            <View key={groupName} style={styles.providerCategoryGroup}>
+              <Text style={[styles.providerCategoryLabel, { color: colors.textMuted, fontSize: 10 * textScale }]}>
+                {groupName.toUpperCase()}
+              </Text>
+              <View style={styles.providerChipsWrap}>
+                {entries.map((entry) => (
                   <Pressable
-                    key={g.id}
-                    style={[
-                      styles.genreChip,
+                    key={`${groupName}-${entry.url}-${entry.label}`}
+                    style={({ pressed }) => [
+                      styles.providerChip,
                       {
-                        paddingVertical: tagPadV,
-                        paddingHorizontal: tagPadH,
-                        backgroundColor: colors.inputBg,
+                        paddingVertical: 5 * providerScale,
+                        paddingHorizontal: 9 * providerScale,
+                        backgroundColor: colors.card,
                         borderColor: colors.cardBorder,
                       },
+                      pressed && { opacity: 0.78 },
                     ]}
-                    onPress={() =>
-                      setSelectedEntity({
-                        type: 'genre',
-                        id: g.id,
-                        name: g.name,
-                      })
-                    }>
-                    <Text style={[styles.genreChipText, { fontSize: tagFontSize, color: colors.textSecondary }]}>
-                      {g.name}
-                    </Text>
-                    <Ionicons name="search" size={9} color={colors.textMuted} />
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      void Linking.openURL(entry.url);
+                    }}>
+                    <Ionicons name="open-outline" size={12 * providerScale} color={colors.primary} />
+                    <View style={styles.providerChipTextCol}>
+                      <Text
+                        style={[styles.providerNameText, { fontSize: 11.5 * textScale, color: colors.text }]}
+                        numberOfLines={1}>
+                        {entry.label}
+                      </Text>
+                      {entry.sub ? (
+                        <Text
+                          style={[styles.subscribedBadgeText, { fontSize: 9.5 * textScale, color: colors.textSecondary }]}
+                          numberOfLines={1}>
+                          {entry.sub}
+                        </Text>
+                      ) : null}
+                    </View>
                   </Pressable>
                 ))}
               </View>
-            ) : null}
+            </View>
+          ))}
 
-            {/* Opt-In Official Trailers Section */}
-            {isTmdbMediaType(mediaType) && showTrailers && (isLoadingTrailers || trailers.length > 0) && (
-              <View style={{ marginBottom: 12, gap: 8 }}>
-                {isLoadingTrailers ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}>
-                    <ActivityIndicator size="small" color={colors.primary} />
-                    <Text style={{ color: colors.textSecondary, fontSize: Math.round(12 * textScale) }}>
-                      Loading trailers...
+          {isbn ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Text style={[styles.providerCategoryLabel, { color: colors.textMuted, fontSize: 10 * textScale, marginBottom: 0 }]}>
+                EDITION ID:
+              </Text>
+              <Text
+                style={{ color: colors.textSecondary, fontSize: 11 * textScale, fontWeight: '600' }}
+                selectable={true}>
+                {isbn}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
+  };
+
+  const renderRichInfo = () => {
+    const taglineOrSubtitle = isTmdbMediaType(mediaType)
+      ? detailedInfo?.tagline
+      : mediaType === 'book' || mediaType === 'audiobook'
+      ? bookDetail?.subtitle || discoverItem?.subtitle
+      : mediaType === 'comic'
+      ? [
+          comicVolume && comicVolume > 0 ? `Volume ${comicVolume}` : null,
+          comicSeriesDetail?.series_type?.name,
+          comicSeriesDetail?.status,
+        ]
+          .filter(Boolean)
+          .join(' • ')
+      : [mangaType, mangaStatus, mangaDetail?.associatedTitles?.[0]]
+          .filter(Boolean)
+          .join(' • ');
+
+    const unifiedGenres: { key: string; id: number | string; name: string; provider: 'tmdb' | 'hardcover' | 'metron' | 'mangaupdates' }[] =
+      isTmdbMediaType(mediaType)
+        ? (detailedInfo?.genres || []).map((g) => ({
+            key: `tmdb-${g.id}`,
+            id: g.id,
+            name: g.name,
+            provider: 'tmdb' as const,
+          }))
+        : mediaType === 'comic'
+        ? comicSeriesDetail?.genres && comicSeriesDetail.genres.length > 0
+          ? comicSeriesDetail.genres.map((g) => ({
+              key: `metron-${g.id}`,
+              id: g.id || g.name,
+              name: g.name,
+              provider: 'metron' as const,
+            }))
+          : resolvedGenres.map((g) => ({
+              key: `metron-${g}`,
+              id: g,
+              name: g,
+              provider: 'metron' as const,
+            }))
+        : resolvedGenres.slice(0, 12).map((g) => ({
+            key: `${mediaType}-${g}`,
+            id: g,
+            name: g,
+            provider: mediaType === 'manga' ? ('mangaupdates' as const) : ('hardcover' as const),
+          }));
+
+    const seriesDisplayLabel = seriesName
+      ? seriesPosition
+        ? seriesBooksCount
+          ? `${seriesName} • Book ${seriesPosition} of ${seriesBooksCount}`
+          : `${seriesName} • Book #${seriesPosition}`
+        : seriesName
+      : null;
+
+    // Unified People & Characters Carousel entries
+    interface UnifiedCarouselEntry {
+      key: string;
+      name: string;
+      roleLabel: string;
+      imageUrl: string | null;
+      iconName: keyof typeof Ionicons.glyphMap;
+      entity: EntitySelection | null;
+    }
+
+    const rawCarouselEntries: UnifiedCarouselEntry[] = [];
+    if (isTmdbMediaType(mediaType)) {
+      rawCastList.forEach((actor) => {
+        rawCarouselEntries.push({
+          key: `tmdb-${actor.id}-${actor.character}`,
+          name: actor.name,
+          roleLabel: actor.character,
+          imageUrl: TMDBService.getImageUrl(actor.profilePath, 'w185'),
+          iconName: 'person',
+          entity: {
+            provider: 'tmdb',
+            mediaType,
+            type: 'person',
+            id: actor.id,
+            name: actor.name,
+            profilePath: actor.profilePath,
+          },
+        });
+      });
+    } else if (mediaType === 'book' || mediaType === 'audiobook') {
+      const contribs = [...(bookDetail?.contributors || [])];
+      if (mediaType === 'audiobook') {
+        contribs.sort((a, b) => {
+          const aNar = a.role.toLowerCase().includes('narrator') ? 0 : 1;
+          const bNar = b.role.toLowerCase().includes('narrator') ? 0 : 1;
+          return aNar - bNar;
+        });
+      }
+      contribs.forEach((c) => {
+        rawCarouselEntries.push({
+          key: `hc-contrib-${c.id}-${c.role}`,
+          name: c.name,
+          roleLabel: c.role,
+          imageUrl: c.imageUrl || null,
+          iconName: 'person',
+          entity: {
+            provider: 'hardcover',
+            mediaType,
+            type: 'person',
+            id: c.id,
+            name: c.name,
+            role: c.role,
+            imageUrl: c.imageUrl || null,
+          },
+        });
+      });
+    } else if (mediaType === 'comic') {
+      const seenKeys = new Set<string>();
+      (comicIssueOneDetail?.credits || []).forEach((cr) => {
+        const key = `cr-${cr.id}`;
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        const roleStr = (cr.role || []).map((r) => r.name).join(', ') || 'Creator';
+        rawCarouselEntries.push({
+          key,
+          name: cr.creator,
+          roleLabel: roleStr,
+          imageUrl: null,
+          iconName: 'brush-outline',
+          entity: {
+            provider: 'metron',
+            mediaType: 'comic',
+            type: 'person',
+            id: cr.id,
+            name: cr.creator,
+            role: roleStr,
+          },
+        });
+      });
+      (comicIssueOneDetail?.characters || []).forEach((ch) => {
+        const key = `ch-${ch.id}`;
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        rawCarouselEntries.push({
+          key,
+          name: ch.name,
+          roleLabel: 'Character',
+          imageUrl: null,
+          iconName: 'person-circle-outline',
+          entity: {
+            provider: 'metron',
+            mediaType: 'comic',
+            type: 'character',
+            id: ch.id,
+            name: ch.name,
+            role: 'Character',
+          },
+        });
+      });
+    } else if (mediaType === 'manga') {
+      (mangaDetail?.authors || []).forEach((a, idx) => {
+        const profImg = a.id ? mangaAuthorProfiles[a.id]?.imageUrl || null : null;
+        rawCarouselEntries.push({
+          key: `mu-auth-${a.id ?? idx}-${a.name}`,
+          name: a.name,
+          roleLabel: a.type,
+          imageUrl: profImg,
+          iconName: 'person',
+          entity: a.id
+            ? {
+                provider: 'mangaupdates',
+                mediaType: 'manga',
+                type: 'person',
+                id: a.id,
+                name: a.name,
+                role: a.type,
+                imageUrl: profImg,
+              }
+            : null,
+        });
+      });
+    }
+
+    const displayCarouselEntries = localShowAllCast
+      ? rawCarouselEntries
+      : rawCarouselEntries.slice(0, 10);
+
+    const carouselHeading = isTmdbMediaType(mediaType)
+      ? localShowAllCast
+        ? `Full Cast (${rawCarouselEntries.length})`
+        : `Top Cast (${Math.min(10, rawCarouselEntries.length)})`
+      : mediaType === 'audiobook'
+      ? `Narrators & Authors (${rawCarouselEntries.length})`
+      : mediaType === 'book'
+      ? `Authors & Contributors (${rawCarouselEntries.length})`
+      : mediaType === 'comic'
+      ? `Creators & Characters (${rawCarouselEntries.length})`
+      : `Authors & Artists (${rawCarouselEntries.length})`;
+
+    const bookAuthorChips = (bookDetail?.contributors || []).filter((c) => {
+      const r = c.role.toLowerCase();
+      return r.includes('author') || r.includes('writer') || r === '';
+    });
+    const bookNarratorChips = (bookDetail?.contributors || []).filter((c) =>
+      c.role.toLowerCase().includes('narrator')
+    );
+    const mangaOrigPublishers = (mangaDetail?.publishers || []).filter((p) => p.type === 'Original');
+    const mangaEngPublishers = (mangaDetail?.publishers || []).filter((p) => p.type !== 'Original');
+    const comicUniqueCredits = (() => {
+      const map = new Map<number, { id: number; name: string; role: string }>();
+      (comicIssueOneDetail?.credits || []).forEach((c) => {
+        if (!map.has(c.id)) {
+          map.set(c.id, {
+            id: c.id,
+            name: c.creator,
+            role: (c.role || []).map((r) => r.name).join(', ') || 'Creator',
+          });
+        }
+      });
+      return Array.from(map.values());
+    })();
+
+    const hasCreditsBox = isTmdbMediaType(mediaType)
+      ? Boolean(
+          detailedInfo?.directors?.length ||
+            detailedInfo?.creators?.length ||
+            detailedInfo?.writers?.length ||
+            detailedInfo?.studios?.length ||
+            detailedInfo?.networks?.length
+        )
+      : mediaType === 'book' || mediaType === 'audiobook'
+      ? Boolean(
+          bookAuthorChips.length ||
+            authors.length ||
+            bookNarratorChips.length ||
+            narrators.length ||
+            bookDetail?.publishers?.length ||
+            publisher ||
+            seriesName ||
+            editionFormat ||
+            isbn
+        )
+      : mediaType === 'comic'
+      ? Boolean(
+          comicUniqueCredits.length ||
+            comicSeriesDetail?.publisher ||
+            publisher ||
+            comicSeriesDetail?.imprint?.name ||
+            comicSeriesDetail?.series_type?.name ||
+            comicSeriesDetail?.status ||
+            comicSeriesDetail?.associated?.length
+        )
+      : Boolean(
+          mangaDetail?.authors?.length ||
+            authors.length ||
+            mangaDetail?.publications?.length ||
+            mangaOrigPublishers.length ||
+            mangaEngPublishers.length ||
+            publisher
+        );
+
+    return (
+      <>
+        <View style={[styles.richInfoSection, { borderBottomColor: colors.divider }]}>
+          {isLoadingProviderDetails && !isTmdbMediaType(mediaType) && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 }}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={{ color: colors.textSecondary, fontSize: 11.5 * textScale, fontWeight: '600' }}>
+                Loading details...
+              </Text>
+            </View>
+          )}
+
+          {taglineOrSubtitle ? (
+            <Text style={[styles.taglineText, { color: colors.textSecondary }]} selectable={true}>
+              {isTmdbMediaType(mediaType) ? `\u201C${taglineOrSubtitle}\u201D` : taglineOrSubtitle}
+            </Text>
+          ) : null}
+
+          {unifiedGenres.length > 0 ? (
+            <View style={styles.genreChipsRow}>
+              {unifiedGenres.map((g) => (
+                <Pressable
+                  key={g.key}
+                  style={[
+                    styles.genreChip,
+                    {
+                      paddingVertical: tagPadV,
+                      paddingHorizontal: tagPadH,
+                      backgroundColor: colors.inputBg,
+                      borderColor: colors.cardBorder,
+                    },
+                  ]}
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    setSelectedEntity({
+                      provider: g.provider,
+                      mediaType,
+                      type: 'genre',
+                      id: g.id,
+                      name: g.name,
+                    });
+                  }}>
+                  <Text style={[styles.genreChipText, { fontSize: tagFontSize, color: colors.textSecondary }]}>
+                    {g.name}
+                  </Text>
+                  <Ionicons name="search" size={9} color={colors.textMuted} />
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+
+          {/* Contextual Banner: Opt-In Trailers (Video) / Clickable Series (Book/Audiobook) / Associated Series (Comic) */}
+          {isTmdbMediaType(mediaType) && showTrailers && (isLoadingTrailers || trailers.length > 0) && (
+            <View style={{ marginBottom: 4, gap: 8 }}>
+              {isLoadingTrailers ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={{ color: colors.textSecondary, fontSize: Math.round(12 * textScale) }}>
+                    Loading trailers...
+                  </Text>
+                </View>
+              ) : trailers.length > 0 ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                  <Pressable
+                    style={({ pressed }) => [
+                      {
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingHorizontal: 12,
+                        paddingVertical: 7,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        backgroundColor: colors.primaryBg,
+                        borderColor: colors.primary,
+                      },
+                      pressed && { opacity: 0.8 },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      void Linking.openURL(`https://www.youtube.com/watch?v=${trailers[0].key}`);
+                    }}>
+                    <Ionicons name="play-circle" size={16} color={colors.primary} />
+                    <Text
+                      style={{
+                        color: colors.primary,
+                        fontSize: Math.round(12 * textScale),
+                        fontWeight: '700',
+                        includeFontPadding: false,
+                      }}>
+                      {trailers[0].type === 'Teaser' ? 'Watch Teaser' : 'Watch Trailer'}
                     </Text>
-                  </View>
-                ) : trailers.length > 0 ? (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                  </Pressable>
+
+                  {trailers.slice(1, 3).map((tr, idx) => (
                     <Pressable
+                      key={`tr-${tr.key}`}
                       style={({ pressed }) => [
                         {
                           flexDirection: 'row',
                           alignItems: 'center',
-                          gap: 6,
-                          paddingHorizontal: 12,
+                          gap: 5,
+                          paddingHorizontal: 10,
                           paddingVertical: 7,
                           borderRadius: 10,
                           borderWidth: 1,
-                          backgroundColor: colors.primaryBg,
-                          borderColor: colors.primary,
+                          backgroundColor: colors.inputBg,
+                          borderColor: colors.cardBorder,
                         },
                         pressed && { opacity: 0.8 },
                       ]}
                       onPress={() => {
                         triggerHaptic('selection');
-                        void Linking.openURL(`https://www.youtube.com/watch?v=${trailers[0].key}`);
+                        void Linking.openURL(`https://www.youtube.com/watch?v=${tr.key}`);
                       }}>
-                      <Ionicons name="play-circle" size={16} color={colors.primary} />
+                      <Ionicons name="logo-youtube" size={13} color={colors.textSecondary} />
                       <Text
                         style={{
-                          color: colors.primary,
-                          fontSize: Math.round(12 * textScale),
-                          fontWeight: '700',
+                          color: colors.textSecondary,
+                          fontSize: Math.round(11.5 * textScale),
+                          fontWeight: '600',
                           includeFontPadding: false,
                         }}>
-                        {trailers[0].type === 'Teaser' ? 'Watch Teaser' : 'Watch Trailer'}
+                        {tr.type === 'Teaser' ? 'Teaser' : `Trailer ${idx + 2}`}
                       </Text>
                     </Pressable>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          )}
 
-                    {trailers.slice(1, 3).map((tr, idx) => (
-                      <Pressable
-                        key={`tr-${tr.key}`}
-                        style={({ pressed }) => [
-                          {
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 5,
-                            paddingHorizontal: 10,
-                            paddingVertical: 7,
-                            borderRadius: 10,
-                            borderWidth: 1,
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.cardBorder,
-                          },
-                          pressed && { opacity: 0.8 },
-                        ]}
-                        onPress={() => {
-                          triggerHaptic('selection');
-                          void Linking.openURL(`https://www.youtube.com/watch?v=${tr.key}`);
-                        }}>
-                        <Ionicons name="logo-youtube" size={13} color={colors.textSecondary} />
-                        <Text
-                          style={{
-                            color: colors.textSecondary,
-                            fontSize: Math.round(11.5 * textScale),
-                            fontWeight: '600',
-                            includeFontPadding: false,
-                          }}>
-                          {tr.type === 'Teaser' ? 'Teaser' : `Trailer ${idx + 2}`}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                ) : null}
-              </View>
-            )}
+          {(mediaType === 'book' || mediaType === 'audiobook') && seriesDisplayLabel ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+              <Pressable
+                disabled={!seriesId}
+                style={({ pressed }) => [
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    paddingHorizontal: 11,
+                    paddingVertical: 6,
+                    borderRadius: 9,
+                    borderWidth: 1,
+                    backgroundColor: colors.primaryBg,
+                    borderColor: colors.primary,
+                  },
+                  pressed && seriesId ? { opacity: 0.82 } : null,
+                ]}
+                onPress={() => {
+                  if (!seriesId) return;
+                  triggerHaptic('selection');
+                  setSelectedEntity({
+                    provider: 'hardcover',
+                    mediaType,
+                    type: 'book_series',
+                    id: seriesId,
+                    name: seriesName || seriesDisplayLabel,
+                  });
+                }}>
+                <Ionicons name="layers-outline" size={14} color={colors.primary} />
+                <Text
+                  style={{
+                    color: colors.primary,
+                    fontSize: Math.round(11.5 * textScale),
+                    fontWeight: '700',
+                    includeFontPadding: false,
+                  }}>
+                  {seriesDisplayLabel}
+                </Text>
+                {seriesId ? <Ionicons name="chevron-forward" size={12} color={colors.primary} /> : null}
+              </Pressable>
+            </View>
+          ) : null}
 
-            {!isTmdbMediaType(mediaType) && (
-              <NonVideoMetadataBlock
-                mediaType={mediaType}
-                isLoading={isLoadingProviderDetails}
-                authors={authors}
-                narrators={narrators}
-                publisher={publisher}
-                imprint={comicSeriesDetail?.imprint?.name}
-                seriesName={seriesName}
-                seriesPosition={seriesPosition}
-                seriesBooksCount={seriesBooksCount}
-                editionFormat={editionFormat}
-                isbn={isbn}
-                comicCategory={comicCategory}
-                comicSeriesStatus={comicSeriesDetail?.status}
-                mangaType={mangaType}
-                mangaStatus={mangaStatus}
-                genres={resolvedGenres}
-                externalUrl={externalUrl}
+          {resolvedOverview ? (
+            <View style={[styles.synopsisContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              <RichDescriptionText
+                text={resolvedOverview}
+                expanded={overviewExpanded}
+                style={[styles.synopsisText, { fontSize: synopsisFontSize, color: colors.text }]}
+                linkColor={colors.primary}
+                numberOfLinesWhenCollapsed={4}
               />
-            )}
+              {resolvedOverview.length > 140 ? (
+                <Pressable
+                  onPress={() => setOverviewExpanded(!overviewExpanded)}
+                  style={styles.expandOverviewBtn}>
+                  <Text style={[styles.expandOverviewText, { color: colors.primary }]}>
+                    {overviewExpanded ? 'Show less' : 'Read more...'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
-            {resolvedOverview ? (
-              <View style={[styles.synopsisContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-                <RichDescriptionText
-                  text={resolvedOverview}
-                  expanded={overviewExpanded}
-                  style={[styles.synopsisText, { fontSize: synopsisFontSize, color: colors.text }]}
-                  linkColor={colors.primary}
-                  numberOfLinesWhenCollapsed={4}
-                />
-                {resolvedOverview.length > 140 ? (
+          {/* Unified People & Characters Carousel (Clickable & Sizable across all 6 formats) */}
+          {rawCarouselEntries.length > 0 ? (
+            <View style={styles.castSection}>
+              <View style={styles.subSectionHeaderRow}>
+                <Text style={[styles.subSectionTitle, { color: colors.textSecondary }]}>
+                  {carouselHeading}
+                </Text>
+                {rawCarouselEntries.length > 10 ? (
                   <Pressable
-                    onPress={() => setOverviewExpanded(!overviewExpanded)}
-                    style={styles.expandOverviewBtn}>
-                    <Text style={[styles.expandOverviewText, { color: colors.primary }]}>
-                      {overviewExpanded ? 'Show less' : 'Read more...'}
+                    style={[styles.toggleCastBtn, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
+                    onPress={() => setLocalShowAllCast(!localShowAllCast)}>
+                    <Ionicons
+                      name={localShowAllCast ? 'funnel-outline' : 'people-outline'}
+                      size={12}
+                      color={colors.primary}
+                    />
+                    <Text style={[styles.toggleCastBtnText, { color: colors.primary }]}>
+                      {localShowAllCast ? 'Show Top 10' : `Show All (${rawCarouselEntries.length})`}
                     </Text>
                   </Pressable>
                 ) : null}
               </View>
-            ) : null}
 
-            {/* Top Cast Carousel (Clickable & Sizable) */}
-            {rawCastList.length > 0 ? (
-              <View style={styles.castSection}>
-                <View style={styles.subSectionHeaderRow}>
-                  <Text style={[styles.subSectionTitle, { color: colors.textSecondary }]}>
-                    {localShowAllCast ? `Full Cast (${rawCastList.length})` : `Top Cast (${Math.min(10, rawCastList.length)})`}
-                  </Text>
-                  {rawCastList.length > 10 ? (
-                    <Pressable
-                      style={[styles.toggleCastBtn, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
-                      onPress={() => setLocalShowAllCast(!localShowAllCast)}>
-                      <Ionicons
-                        name={localShowAllCast ? 'funnel-outline' : 'people-outline'}
-                        size={12}
-                        color={colors.primary}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.castCarousel}>
+                {displayCarouselEntries.map((entry) => (
+                  <Pressable
+                    key={entry.key}
+                    disabled={!entry.entity}
+                    style={[styles.castCard, { width: actorCardWidth }]}
+                    onPress={() => {
+                      if (!entry.entity) return;
+                      triggerHaptic('selection');
+                      setSelectedEntity(entry.entity);
+                    }}>
+                    {showActorImages && entry.imageUrl ? (
+                      <Image
+                        source={{ uri: entry.imageUrl }}
+                        style={[
+                          styles.castAvatar,
+                          {
+                            width: actorAvatarSize,
+                            height: actorAvatarSize,
+                            borderRadius: actorAvatarSize / 2,
+                          },
+                        ]}
+                        contentFit="cover"
                       />
-                      <Text style={[styles.toggleCastBtnText, { color: colors.primary }]}>
-                        {localShowAllCast ? 'Show Top 10' : `Show All (${rawCastList.length})`}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.castCarousel}>
-                  {displayCast.map((actor) => (
-                    <Pressable
-                      key={actor.id}
-                      style={[styles.castCard, { width: actorCardWidth }]}
-                      onPress={() =>
-                        setSelectedEntity({
-                          type: 'person',
-                          id: actor.id,
-                          name: actor.name,
-                          profilePath: actor.profilePath,
-                        })
-                      }>
-                      {showActorImages && actor.profilePath ? (
-                        <Image
-                          source={{
-                            uri: TMDBService.getImageUrl(actor.profilePath, 'w185') || '',
-                          }}
-                          style={[
-                            styles.castAvatar,
-                            {
-                              width: actorAvatarSize,
-                              height: actorAvatarSize,
-                              borderRadius: actorAvatarSize / 2,
-                            },
-                          ]}
-                          contentFit="cover"
+                    ) : (
+                      <View
+                        style={[
+                          styles.castAvatar,
+                          styles.castAvatarFallback,
+                          {
+                            width: actorAvatarSize,
+                            height: actorAvatarSize,
+                            borderRadius: actorAvatarSize / 2,
+                            backgroundColor: colors.cardBorder,
+                          },
+                        ]}>
+                        <Ionicons
+                          name={entry.iconName}
+                          size={Math.max(12, actorAvatarSize * 0.4)}
+                          color={colors.textSecondary}
                         />
-                      ) : (
-                        <View
-                          style={[
-                            styles.castAvatar,
-                            styles.castAvatarFallback,
-                            {
-                              width: actorAvatarSize,
-                              height: actorAvatarSize,
-                              borderRadius: actorAvatarSize / 2,
-                              backgroundColor: colors.cardBorder,
-                            },
-                          ]}>
-                          <Ionicons
-                            name="person"
-                            size={Math.max(12, actorAvatarSize * 0.4)}
-                            color={colors.textSecondary}
-                          />
-                        </View>
-                      )}
-                      <Text
-                        style={[styles.castName, { fontSize: actorNameFontSize, color: colors.text }]}
-                        numberOfLines={2}
-                        selectable={true}>
-                        {actor.name}
-                      </Text>
-                      <Text style={[styles.castCharacter, { color: colors.textMuted }]} numberOfLines={2} selectable={true}>
-                        {actor.character}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              </View>
-            ) : null}
+                      </View>
+                    )}
+                    <Text
+                      style={[styles.castName, { fontSize: actorNameFontSize, color: colors.text }]}
+                      numberOfLines={2}
+                      selectable={true}>
+                      {entry.name}
+                    </Text>
+                    <Text style={[styles.castCharacter, { color: colors.textMuted }]} numberOfLines={2} selectable={true}>
+                      {entry.roleLabel}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
 
-            {/* Compact Production & Creators Box (Clickable chips) */}
-            {(detailedInfo?.directors?.length ||
-              detailedInfo?.creators?.length ||
-              detailedInfo?.writers?.length ||
-              detailedInfo?.studios?.length ||
-              detailedInfo?.networks?.length) ? (
-              <View style={[styles.metaInfoBox, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-                {detailedInfo.directors && detailedInfo.directors.length > 0 ? (
-                  <View style={styles.metaInfoRow}>
-                    <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Director:</Text>
-                    <View style={styles.metaEntityPillsRow}>
-                      {detailedInfo.directors.map((d) => (
-                        <Pressable
-                          key={`dir-${d.id}`}
-                          style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-                          onPress={() =>
-                            setSelectedEntity({
-                              type: 'person',
-                              id: d.id,
-                              name: d.name,
-                              role: 'Director',
-                            })
-                          }>
-                          <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{d.name}</Text>
-                          <Ionicons name="chevron-forward" size={10} color={colors.primary} />
-                        </Pressable>
-                      ))}
-                    </View>
+          {/* Unified Compact Production & Credits Box (Directly beneath Carousel for all media types) */}
+          {hasCreditsBox ? (
+            <View style={[styles.metaInfoBox, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+              {/* TMDB Video Rows */}
+              {isTmdbMediaType(mediaType) && detailedInfo?.directors && detailedInfo.directors.length > 0 ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Director:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {detailedInfo.directors.map((d) => (
+                      <Pressable
+                        key={`dir-${d.id}`}
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() =>
+                          setSelectedEntity({
+                            provider: 'tmdb',
+                            mediaType,
+                            type: 'person',
+                            id: d.id,
+                            name: d.name,
+                            role: 'Director',
+                          })
+                        }>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{d.name}</Text>
+                        <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                      </Pressable>
+                    ))}
                   </View>
-                ) : null}
+                </View>
+              ) : null}
 
-                {detailedInfo.creators && detailedInfo.creators.length > 0 ? (
-                  <View style={styles.metaInfoRow}>
-                    <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Created by:</Text>
-                    <View style={styles.metaEntityPillsRow}>
-                      {detailedInfo.creators.map((c) => (
-                        <Pressable
-                          key={`creator-${c.id}`}
-                          style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-                          onPress={() =>
-                            setSelectedEntity({
-                              type: 'person',
-                              id: c.id,
-                              name: c.name,
-                              role: 'Creator',
-                            })
-                          }>
-                          <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{c.name}</Text>
-                          <Ionicons name="chevron-forward" size={10} color={colors.primary} />
-                        </Pressable>
-                      ))}
-                    </View>
+              {isTmdbMediaType(mediaType) && detailedInfo?.creators && detailedInfo.creators.length > 0 ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Created by:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {detailedInfo.creators.map((c) => (
+                      <Pressable
+                        key={`creator-${c.id}`}
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() =>
+                          setSelectedEntity({
+                            provider: 'tmdb',
+                            mediaType,
+                            type: 'person',
+                            id: c.id,
+                            name: c.name,
+                            role: 'Creator',
+                          })
+                        }>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{c.name}</Text>
+                        <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                      </Pressable>
+                    ))}
                   </View>
-                ) : null}
+                </View>
+              ) : null}
 
-                {detailedInfo.writers && detailedInfo.writers.length > 0 ? (
-                  <View style={styles.metaInfoRow}>
-                    <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Writers:</Text>
-                    <View style={styles.metaEntityPillsRow}>
-                      {detailedInfo.writers.map((w) => (
-                        <Pressable
-                          key={`writer-${w.id}`}
-                          style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-                          onPress={() =>
-                            setSelectedEntity({
-                              type: 'person',
-                              id: w.id,
-                              name: w.name,
-                              role: w.role || 'Writer',
-                            })
-                          }>
-                          <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{w.name}</Text>
-                          <Ionicons name="chevron-forward" size={10} color={colors.primary} />
-                        </Pressable>
-                      ))}
-                    </View>
+              {isTmdbMediaType(mediaType) && detailedInfo?.writers && detailedInfo.writers.length > 0 ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Writers:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {detailedInfo.writers.map((w) => (
+                      <Pressable
+                        key={`writer-${w.id}`}
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() =>
+                          setSelectedEntity({
+                            provider: 'tmdb',
+                            mediaType,
+                            type: 'person',
+                            id: w.id,
+                            name: w.name,
+                            role: w.role || 'Writer',
+                          })
+                        }>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{w.name}</Text>
+                        <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                      </Pressable>
+                    ))}
                   </View>
-                ) : null}
+                </View>
+              ) : null}
 
-                {detailedInfo.studios && detailedInfo.studios.length > 0 ? (
-                  <View style={styles.metaInfoRow}>
-                    <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Studios:</Text>
-                    <View style={styles.metaEntityPillsRow}>
-                      {detailedInfo.studios.map((s) => (
+              {isTmdbMediaType(mediaType) && detailedInfo?.studios && detailedInfo.studios.length > 0 ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Studios:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {detailedInfo.studios.map((s) => (
+                      <Pressable
+                        key={`studio-${s.id}`}
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() =>
+                          setSelectedEntity({
+                            provider: 'tmdb',
+                            mediaType,
+                            type: 'company',
+                            id: s.id,
+                            name: s.name,
+                            logoPath: s.logoPath,
+                          })
+                        }>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{s.name}</Text>
+                        <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {isTmdbMediaType(mediaType) && detailedInfo?.networks && detailedInfo.networks.length > 0 ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Network:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {detailedInfo.networks.map((n) => (
+                      <Pressable
+                        key={`net-${n.id}`}
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() =>
+                          setSelectedEntity({
+                            provider: 'tmdb',
+                            mediaType,
+                            type: 'network',
+                            id: n.id,
+                            name: n.name,
+                            logoPath: n.logoPath,
+                          })
+                        }>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{n.name}</Text>
+                        <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Hardcover Book / Audiobook Rows */}
+              {(mediaType === 'book' || mediaType === 'audiobook') && (bookAuthorChips.length > 0 || authors.length > 0) ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Authors:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {bookAuthorChips.length > 0
+                      ? bookAuthorChips.map((a) => (
+                          <Pressable
+                            key={`hc-a-${a.id}`}
+                            style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                            onPress={() =>
+                              setSelectedEntity({
+                                provider: 'hardcover',
+                                mediaType,
+                                type: 'person',
+                                id: a.id,
+                                name: a.name,
+                                role: a.role,
+                                imageUrl: a.imageUrl || null,
+                              })
+                            }>
+                            <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{a.name}</Text>
+                            <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                          </Pressable>
+                        ))
+                      : authors.map((name) => (
+                          <View
+                            key={`hc-an-${name}`}
+                            style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                            <Text style={[styles.metaClickableChipText, { color: colors.text }]} selectable>{name}</Text>
+                          </View>
+                        ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {(mediaType === 'book' || mediaType === 'audiobook') && (bookNarratorChips.length > 0 || narrators.length > 0) ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Narrators:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {bookNarratorChips.length > 0
+                      ? bookNarratorChips.map((n) => (
+                          <Pressable
+                            key={`hc-n-${n.id}`}
+                            style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                            onPress={() =>
+                              setSelectedEntity({
+                                provider: 'hardcover',
+                                mediaType,
+                                type: 'person',
+                                id: n.id,
+                                name: n.name,
+                                role: n.role,
+                                imageUrl: n.imageUrl || null,
+                              })
+                            }>
+                            <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{n.name}</Text>
+                            <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                          </Pressable>
+                        ))
+                      : narrators.map((name) => (
+                          <View
+                            key={`hc-nn-${name}`}
+                            style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                            <Text style={[styles.metaClickableChipText, { color: colors.text }]} selectable>{name}</Text>
+                          </View>
+                        ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {(mediaType === 'book' || mediaType === 'audiobook') && ((bookDetail?.publishers?.length || 0) > 0 || publisher) ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Publisher:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {bookDetail?.publishers && bookDetail.publishers.length > 0 ? (
+                      bookDetail.publishers.slice(0, 4).map((p) => (
                         <Pressable
-                          key={`studio-${s.id}`}
+                          key={`hc-p-${p.id}`}
                           style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
                           onPress={() =>
                             setSelectedEntity({
+                              provider: 'hardcover',
+                              mediaType,
                               type: 'company',
-                              id: s.id,
-                              name: s.name,
-                              logoPath: s.logoPath,
+                              id: p.id,
+                              name: p.name,
                             })
                           }>
-                          <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{s.name}</Text>
+                          <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{p.name}</Text>
                           <Ionicons name="chevron-forward" size={10} color={colors.primary} />
                         </Pressable>
-                      ))}
-                    </View>
+                      ))
+                    ) : publisher ? (
+                      <View style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]} selectable>{publisher}</Text>
+                      </View>
+                    ) : null}
                   </View>
-                ) : null}
+                </View>
+              ) : null}
 
-                {detailedInfo.networks && detailedInfo.networks.length > 0 ? (
-                  <View style={styles.metaInfoRow}>
-                    <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Network:</Text>
-                    <View style={styles.metaEntityPillsRow}>
-                      {detailedInfo.networks.map((n) => (
+              {(mediaType === 'book' || mediaType === 'audiobook') && seriesName ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Series:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    <Pressable
+                      disabled={!seriesId}
+                      style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                      onPress={() => {
+                        if (!seriesId) return;
+                        setSelectedEntity({
+                          provider: 'hardcover',
+                          mediaType,
+                          type: 'book_series',
+                          id: seriesId,
+                          name: seriesName,
+                        });
+                      }}>
+                      <Text style={[styles.metaClickableChipText, { color: colors.text }]}>
+                        {seriesDisplayLabel || seriesName}
+                      </Text>
+                      {seriesId ? <Ionicons name="chevron-forward" size={10} color={colors.primary} /> : null}
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
+
+              {(mediaType === 'book' || mediaType === 'audiobook') && (editionFormat || isbn) ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Edition:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {editionFormat ? (
+                      <View style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.textSecondary }]}>{editionFormat}</Text>
+                      </View>
+                    ) : null}
+                    {isbn ? (
+                      <View style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.textSecondary }]} selectable>{isbn}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Metron Comic Rows */}
+              {mediaType === 'comic' && comicUniqueCredits.length > 0 ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Creators:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {comicUniqueCredits.slice(0, 8).map((c) => (
+                      <Pressable
+                        key={`mc-c-${c.id}`}
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() =>
+                          setSelectedEntity({
+                            provider: 'metron',
+                            mediaType: 'comic',
+                            type: 'person',
+                            id: c.id,
+                            name: c.name,
+                            role: c.role,
+                          })
+                        }>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{c.name}</Text>
+                        <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {mediaType === 'comic' && (comicSeriesDetail?.publisher || publisher) ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Publisher:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {comicSeriesDetail?.publisher ? (
+                      <Pressable
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() =>
+                          setSelectedEntity({
+                            provider: 'metron',
+                            mediaType: 'comic',
+                            type: 'company',
+                            id: comicSeriesDetail.publisher!.id,
+                            name: comicSeriesDetail.publisher!.name,
+                          })
+                        }>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>
+                          {comicSeriesDetail.publisher.name}
+                        </Text>
+                        <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                      </Pressable>
+                    ) : publisher ? (
+                      <View style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]} selectable>{publisher}</Text>
+                      </View>
+                    ) : null}
+                    {comicSeriesDetail?.imprint?.name ? (
+                      <View style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.textSecondary }]}>
+                          Imprint: {comicSeriesDetail.imprint.name}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+
+              {mediaType === 'comic' && (comicSeriesDetail?.series_type?.name || comicSeriesDetail?.status) ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Format:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {comicSeriesDetail?.series_type?.name ? (
+                      <View style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.textSecondary }]}>
+                          {comicSeriesDetail.series_type.name}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {comicSeriesDetail?.status ? (
+                      <View style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.textSecondary }]}>
+                          {comicSeriesDetail.status}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+
+              {mediaType === 'comic' && comicSeriesDetail?.associated && comicSeriesDetail.associated.length > 0 ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Related:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {comicSeriesDetail.associated.slice(0, 5).map((assoc) => (
+                      <Pressable
+                        key={`mc-assoc-${assoc.id}`}
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() => {
+                          triggerHaptic('selection');
+                          onSwitchMedia({
+                            id: assoc.id,
+                            mediaType: 'comic',
+                            title: assoc.series,
+                            posterPath: null,
+                          });
+                        }}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{assoc.series}</Text>
+                        <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* MangaUpdates Rows */}
+              {mediaType === 'manga' && ((mangaDetail?.authors?.length || 0) > 0 || authors.length > 0) ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Authors:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {mangaDetail?.authors && mangaDetail.authors.length > 0
+                      ? mangaDetail.authors.map((a, idx) => (
+                          <Pressable
+                            key={`mu-a-${a.id ?? idx}-${a.name}`}
+                            disabled={!a.id}
+                            style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                            onPress={() => {
+                              if (!a.id) return;
+                              setSelectedEntity({
+                                provider: 'mangaupdates',
+                                mediaType: 'manga',
+                                type: 'person',
+                                id: a.id,
+                                name: a.name,
+                                role: a.type,
+                                imageUrl: mangaAuthorProfiles[a.id]?.imageUrl || null,
+                              });
+                            }}>
+                            <Text style={[styles.metaClickableChipText, { color: colors.text }]}>
+                              {a.name}{a.type ? ` (${a.type})` : ''}
+                            </Text>
+                            {a.id ? <Ionicons name="chevron-forward" size={10} color={colors.primary} /> : null}
+                          </Pressable>
+                        ))
+                      : authors.map((name) => (
+                          <View
+                            key={`mu-an-${name}`}
+                            style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                            <Text style={[styles.metaClickableChipText, { color: colors.text }]} selectable>{name}</Text>
+                          </View>
+                        ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {mediaType === 'manga' && mangaDetail?.publications && mangaDetail.publications.length > 0 ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Magazine:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {mangaDetail.publications.map((pub, idx) => (
+                      <Pressable
+                        key={`mu-mag-${idx}-${pub.name}`}
+                        disabled={!pub.publisherId}
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() => {
+                          if (!pub.publisherId) return;
+                          setSelectedEntity({
+                            provider: 'mangaupdates',
+                            mediaType: 'manga',
+                            type: 'company',
+                            id: pub.publisherId,
+                            name: pub.publisherName || pub.name,
+                          });
+                        }}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{pub.name}</Text>
+                        {pub.publisherId ? <Ionicons name="chevron-forward" size={10} color={colors.primary} /> : null}
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {mediaType === 'manga' && mangaOrigPublishers.length > 0 ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Orig. Pub:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {mangaOrigPublishers.map((p, idx) => (
+                      <Pressable
+                        key={`mu-op-${p.id ?? idx}-${p.name}`}
+                        disabled={!p.id}
+                        style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                        onPress={() => {
+                          if (!p.id) return;
+                          setSelectedEntity({
+                            provider: 'mangaupdates',
+                            mediaType: 'manga',
+                            type: 'company',
+                            id: p.id,
+                            name: p.name,
+                          });
+                        }}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{p.name}</Text>
+                        {p.id ? <Ionicons name="chevron-forward" size={10} color={colors.primary} /> : null}
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {mediaType === 'manga' && (mangaEngPublishers.length > 0 || (mangaOrigPublishers.length === 0 && publisher)) ? (
+                <View style={styles.metaInfoRow}>
+                  <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Eng. Pub:</Text>
+                  <View style={styles.metaEntityPillsRow}>
+                    {mangaEngPublishers.length > 0 ? (
+                      mangaEngPublishers.map((p, idx) => (
                         <Pressable
-                          key={`net-${n.id}`}
+                          key={`mu-ep-${p.id ?? idx}-${p.name}`}
+                          disabled={!p.id}
                           style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-                          onPress={() =>
+                          onPress={() => {
+                            if (!p.id) return;
                             setSelectedEntity({
-                              type: 'network',
-                              id: n.id,
-                              name: n.name,
-                              logoPath: n.logoPath,
-                            })
-                          }>
-                          <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{n.name}</Text>
-                          <Ionicons name="chevron-forward" size={10} color={colors.primary} />
+                              provider: 'mangaupdates',
+                              mediaType: 'manga',
+                              type: 'company',
+                              id: p.id,
+                              name: p.name,
+                            });
+                          }}>
+                          <Text style={[styles.metaClickableChipText, { color: colors.text }]}>{p.name}</Text>
+                          {p.id ? <Ionicons name="chevron-forward" size={10} color={colors.primary} /> : null}
                         </Pressable>
-                      ))}
-                    </View>
+                      ))
+                    ) : publisher ? (
+                      <View style={[styles.metaClickableChip, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                        <Text style={[styles.metaClickableChipText, { color: colors.text }]} selectable>{publisher}</Text>
+                      </View>
+                    ) : null}
                   </View>
-                ) : null}
-              </View>
-            ) : null}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
 
-            {renderStreamingAvailability()}
-          </View>
-
-    </>
-  );
+          {isTmdbMediaType(mediaType) ? renderStreamingAvailability() : renderNonVideoWhereToAccess()}
+        </View>
+      </>
+    );
+  };
 
   // 3. Status Selector
   const renderStatusSelector = () => (
@@ -5196,7 +6181,7 @@ function TrackModalFormContent({
         }}
       />
 
-      {/* Interactive Entity Detail Sheet (Clickable Actors, Studios, Genres) */}
+      {/* Interactive Entity Detail Sheet (Clickable Creators, Publishers, Series, Genres) */}
       <EntityModal
         visible={selectedEntity !== null}
         entity={selectedEntity}
@@ -5207,8 +6192,9 @@ function TrackModalFormContent({
           onClose();
           router.navigate('/');
         }}
-        onSelectMedia={(_media) => {
+        onSelectMedia={(media) => {
           setSelectedEntity(null);
+          onSwitchMedia(media);
         }}
       />
 
@@ -5469,6 +6455,28 @@ function TrackModalFormContent({
         issue={selectedComicIssue}
         seriesTitle={title}
         isRead={selectedComicIssue ? readIssueKeys.has(String(selectedComicIssue.id)) : false}
+        completedAt={
+          selectedComicIssue
+            ? readIssuesHistory[String(selectedComicIssue.id)]?.completedAt || null
+            : null
+        }
+        onUpdateCompletedAt={(newIso) => {
+          if (!selectedComicIssue) return;
+          const issKey = String(selectedComicIssue.id);
+          if (newIso) {
+            setReadIssuesHistory((prev) => ({
+              ...prev,
+              [issKey]: { completedAt: newIso },
+            }));
+          } else {
+            setReadIssuesHistory((prev) => {
+              const next = { ...prev };
+              delete next[issKey];
+              return next;
+            });
+          }
+        }}
+        originCountry={displayOriginCountry}
         userRating={
           selectedComicIssue ? issueRatings[String(selectedComicIssue.id)] || 0 : 0
         }
@@ -5486,6 +6494,10 @@ function TrackModalFormContent({
             delete next[issKey];
             return next;
           });
+        }}
+        onSelectEntity={(entity) => {
+          setSelectedComicIssue(null);
+          setSelectedEntity(entity);
         }}
         onClose={() => setSelectedComicIssue(null)}
       />
@@ -5544,21 +6556,41 @@ export function TrackModal({
   onSave,
   onRemove,
 }: TrackModalProps) {
+  const { getTrackedStatus } = useMedia();
+  const [switchedMedia, setSwitchedMedia] = useState<TMDBMediaItem | DiscoverMediaItem | null>(null);
+
   if (!visible || !item) return null;
+
+  const effectiveItem = switchedMedia ?? item;
+  const effectiveMediaType: MediaType =
+    'status' in effectiveItem
+      ? (effectiveItem as TrackedItem).mediaType
+      : 'mediaType' in effectiveItem
+      ? (effectiveItem as DiscoverMediaItem).mediaType
+      : ((effectiveItem as TMDBMediaItem).media_type || 'movie');
+  const effectiveExistingRecord = switchedMedia
+    ? getTrackedStatus(effectiveItem.id, effectiveMediaType)
+    : existingRecord;
+
+  const handleClose = () => {
+    setSwitchedMedia(null);
+    onClose();
+  };
 
   return (
     <Modal
       visible={visible}
       animationType="slide"
       transparent
-      onRequestClose={onClose}>
+      onRequestClose={handleClose}>
       <TrackModalFormContent
-        key={`${item.id}-${existingRecord?.updatedAt || 'new'}`}
-        item={item}
-        existingRecord={existingRecord}
-        onClose={onClose}
+        key={`${effectiveItem.id}-${effectiveMediaType}-${effectiveExistingRecord?.updatedAt || 'new'}`}
+        item={effectiveItem}
+        existingRecord={effectiveExistingRecord}
+        onClose={handleClose}
         onSave={onSave}
         onRemove={onRemove}
+        onSwitchMedia={(media) => setSwitchedMedia(media)}
       />
     </Modal>
   );

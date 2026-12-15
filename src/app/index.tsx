@@ -119,16 +119,37 @@ export default function DiscoverScreen() {
 
   const effectiveCategory = useMemo<DiscoverCategory | null>(() => {
     if (availableCategories.length === 0) return null;
-    if (activeDiscoverFilter && apiKey) {
-      return multiFilter.mediaType === 'movie'
-        ? 'movie'
-        : multiFilter.mediaType === 'tv'
-        ? 'tv'
-        : 'all_video';
+    if (activeDiscoverFilter) {
+      const filterProvider = activeDiscoverFilter.provider || 'tmdb';
+      if (filterProvider === 'hardcover' && hardcoverApiToken) {
+        return activeDiscoverFilter.mediaType === 'audiobook' ? 'audiobook' : 'book';
+      }
+      if (filterProvider === 'metron' && metronApiToken) {
+        return 'comic';
+      }
+      if (filterProvider === 'mangaupdates' && mangaUpdatesEnabled) {
+        return 'manga';
+      }
+      if (filterProvider === 'tmdb' && apiKey) {
+        return multiFilter.mediaType === 'movie'
+          ? 'movie'
+          : multiFilter.mediaType === 'tv'
+          ? 'tv'
+          : 'all_video';
+      }
     }
     const found = availableCategories.some((c) => c.id === selectedCategory);
     return found ? selectedCategory : availableCategories[0].id;
-  }, [availableCategories, activeDiscoverFilter, apiKey, multiFilter.mediaType, selectedCategory]);
+  }, [
+    availableCategories,
+    activeDiscoverFilter,
+    apiKey,
+    hardcoverApiToken,
+    metronApiToken,
+    mangaUpdatesEnabled,
+    multiFilter.mediaType,
+    selectedCategory,
+  ]);
 
   const isVideoCategory =
     effectiveCategory === 'all_video' ||
@@ -283,10 +304,14 @@ export default function DiscoverScreen() {
       abortControllerRef.current = controller;
       const reqId = ++requestIdRef.current;
 
-      // Non-video providers are search-first: do not call APIs until the user types a query
+      // Non-video providers: run either active entity filter or search query
       if (!isVideoCategory) {
         const cleanQuery = searchQuery.trim();
-        if (!cleanQuery) {
+        const hasNonVideoEntityFilter = Boolean(
+          activeDiscoverFilter && (activeDiscoverFilter.provider || 'tmdb') !== 'tmdb'
+        );
+
+        if (!cleanQuery && !hasNonVideoEntityFilter) {
           setItems([]);
           setPage(1);
           setTotalPages(1);
@@ -308,7 +333,298 @@ export default function DiscoverScreen() {
           let mapped: DiscoverMediaItem[] = [];
           let nextTotalPages = 1;
 
-          if (effectiveCategory === 'book') {
+          const mapBookList = (
+            books: {
+              id: number;
+              title: string;
+              authors: string[];
+              coverUrl: string | null;
+              releaseYear?: number | null;
+              rating?: number;
+              genres: string[];
+              pages: number | null;
+              audioSeconds: number | null;
+              hasAudiobook?: boolean;
+              slug?: string;
+              position?: number | null;
+              series?: { seriesId: number; seriesName: string; position: number | null; booksCount?: number | null } | null;
+            }[],
+            targetType: 'book' | 'audiobook',
+            seriesMeta?: { id: number; name: string; count?: number | null }
+          ): DiscoverMediaItem[] => {
+            return books.map((book) => {
+              const authorsStr = book.authors.join(', ');
+              const pos = book.position ?? book.series?.position ?? null;
+              const sName = seriesMeta?.name ?? book.series?.seriesName;
+              const seriesStr = sName ? (pos ? `${sName} #${pos}` : sName) : '';
+              const metricStr =
+                targetType === 'audiobook' && book.audioSeconds
+                  ? formatAudioDuration(book.audioSeconds)
+                  : book.pages
+                  ? `${book.pages} pgs`
+                  : '';
+              const subtitle = [seriesStr, authorsStr, metricStr].filter(Boolean).join(' • ');
+              return {
+                id: book.id,
+                mediaType: targetType,
+                title: book.title,
+                subtitle: subtitle || undefined,
+                posterPath: book.coverUrl,
+                releaseYear: book.releaseYear ? String(book.releaseYear) : undefined,
+                voteAverage:
+                  typeof book.rating === 'number' && book.rating > 0
+                    ? Math.min(10, Number((book.rating * 2).toFixed(1)))
+                    : undefined,
+                genres: book.genres,
+                authors: book.authors,
+                totalPages: book.pages,
+                totalAudioSeconds: book.audioSeconds,
+                seriesId: seriesMeta?.id ?? book.series?.seriesId ?? null,
+                seriesName: sName,
+                seriesPosition: pos,
+                seriesBooksCount: seriesMeta?.count ?? book.series?.booksCount ?? null,
+                externalUrl: book.slug ? `https://hardcover.app/books/${book.slug}` : undefined,
+              };
+            });
+          };
+
+          if (!cleanQuery && hasNonVideoEntityFilter && activeDiscoverFilter) {
+            if (effectiveCategory === 'book' || effectiveCategory === 'audiobook') {
+              if (!hardcoverApiToken) {
+                setItems([]);
+                return;
+              }
+              if (activeDiscoverFilter.type === 'book_series') {
+                const seriesRes = await HardcoverService.getSeriesDetails(
+                  Number(activeDiscoverFilter.id),
+                  hardcoverApiToken,
+                  controller.signal
+                );
+                if (seriesRes) {
+                  mapped = mapBookList(seriesRes.books, effectiveCategory, {
+                    id: seriesRes.id,
+                    name: seriesRes.name,
+                    count: seriesRes.booksCount,
+                  });
+                }
+                nextTotalPages = 1;
+              } else if (activeDiscoverFilter.type === 'person') {
+                const authRes = await HardcoverService.getAuthorDetails(
+                  Number(activeDiscoverFilter.id),
+                  hardcoverApiToken,
+                  controller.signal,
+                  activeDiscoverFilter.name
+                );
+                if (authRes) {
+                  mapped = mapBookList(authRes.works, effectiveCategory);
+                }
+                nextTotalPages = 1;
+              } else if (activeDiscoverFilter.type === 'company') {
+                const pubRes = await HardcoverService.getPublisherDetails(
+                  Number(activeDiscoverFilter.id),
+                  hardcoverApiToken,
+                  controller.signal
+                );
+                if (pubRes) {
+                  mapped = mapBookList(pubRes.works, effectiveCategory);
+                }
+                nextTotalPages = 1;
+              } else if (activeDiscoverFilter.type === 'genre') {
+                const genreRes = await HardcoverService.searchBooksByGenre(
+                  activeDiscoverFilter.name,
+                  hardcoverApiToken,
+                  pageToLoad,
+                  controller.signal
+                );
+                mapped = mapBookList(genreRes.items, effectiveCategory);
+                nextTotalPages = Math.max(1, Math.ceil((genreRes.found || mapped.length) / 20));
+              }
+            } else if (effectiveCategory === 'comic') {
+              if (!metronApiToken) {
+                setItems([]);
+                return;
+              }
+              if (activeDiscoverFilter.type === 'company') {
+                const res = await MetronService.getSeriesByPublisher(
+                  Number(activeDiscoverFilter.id),
+                  metronApiToken,
+                  pageToLoad,
+                  controller.signal
+                );
+                mapped = res.results.map((series) => ({
+                  id: series.id,
+                  mediaType: 'comic',
+                  title: series.series,
+                  subtitle: [series.publisher?.name, series.series_type?.name].filter(Boolean).join(' • ') || undefined,
+                  posterPath: null,
+                  releaseYear: series.year_began ? String(series.year_began) : undefined,
+                  publisher: series.publisher?.name,
+                  totalIssues: series.issue_count ?? null,
+                  comicVolume: series.volume ?? null,
+                  comicCategory: detectSeriesCategory(series.series_type?.name),
+                  externalUrl: `https://metron.cloud/series/${series.id}/`,
+                }));
+                nextTotalPages = res.next ? pageToLoad + 1 : pageToLoad;
+              } else if (activeDiscoverFilter.type === 'genre') {
+                const res = await MetronService.getSeriesByGenre(
+                  activeDiscoverFilter.name,
+                  metronApiToken,
+                  pageToLoad,
+                  controller.signal
+                );
+                mapped = res.results.map((series) => ({
+                  id: series.id,
+                  mediaType: 'comic',
+                  title: series.series,
+                  subtitle: [series.publisher?.name, series.series_type?.name].filter(Boolean).join(' • ') || undefined,
+                  posterPath: null,
+                  releaseYear: series.year_began ? String(series.year_began) : undefined,
+                  publisher: series.publisher?.name,
+                  totalIssues: series.issue_count ?? null,
+                  comicVolume: series.volume ?? null,
+                  comicCategory: detectSeriesCategory(series.series_type?.name),
+                  externalUrl: `https://metron.cloud/series/${series.id}/`,
+                }));
+                nextTotalPages = res.next ? pageToLoad + 1 : pageToLoad;
+              } else {
+                const res =
+                  activeDiscoverFilter.type === 'character'
+                    ? await MetronService.getCharacterIssues(
+                        Number(activeDiscoverFilter.id),
+                        metronApiToken,
+                        pageToLoad,
+                        controller.signal
+                      )
+                    : activeDiscoverFilter.type === 'arc'
+                    ? await MetronService.getArcIssues(
+                        Number(activeDiscoverFilter.id),
+                        metronApiToken,
+                        pageToLoad,
+                        controller.signal
+                      )
+                    : await MetronService.getCreatorIssues(
+                        Number(activeDiscoverFilter.id),
+                        metronApiToken,
+                        pageToLoad,
+                        controller.signal
+                      );
+                const bySeries = new Map<number, { title: string; image: string | null; year?: string; count: number }>();
+                for (const iss of res.results) {
+                  const sid = iss.series?.id;
+                  if (!sid) continue;
+                  const prev = bySeries.get(sid);
+                  if (prev) {
+                    prev.count += 1;
+                    if (!prev.image && iss.image) prev.image = iss.image;
+                  } else {
+                    bySeries.set(sid, {
+                      title: iss.series!.name,
+                      image: iss.image || null,
+                      year: iss.series?.year_began ? String(iss.series.year_began) : undefined,
+                      count: 1,
+                    });
+                  }
+                }
+                mapped = Array.from(bySeries.entries()).map(([sid, info]) => ({
+                  id: sid,
+                  mediaType: 'comic',
+                  title: info.title,
+                  subtitle: info.count > 1 ? `${info.count} matching issues` : undefined,
+                  posterPath: info.image,
+                  releaseYear: info.year,
+                  externalUrl: `https://metron.cloud/series/${sid}/`,
+                }));
+                nextTotalPages = res.next ? pageToLoad + 1 : pageToLoad;
+              }
+            } else if (effectiveCategory === 'manga') {
+              if (!mangaUpdatesEnabled) {
+                setItems([]);
+                return;
+              }
+              if (activeDiscoverFilter.type === 'person') {
+                const res = await MangaUpdatesService.getAuthorDetails(
+                  Number(activeDiscoverFilter.id),
+                  controller.signal
+                );
+                if (res) {
+                  mapped = res.works.map((m) => ({
+                    id: m.id,
+                    mediaType: 'manga',
+                    title: m.title,
+                    subtitle: [m.type, m.genres.slice(0, 2).join(', ')].filter(Boolean).join(' • ') || undefined,
+                    posterPath: m.coverUrl,
+                    releaseYear: m.year || undefined,
+                    voteAverage: m.bayesianRating ?? undefined,
+                    genres: m.genres,
+                    mangaType: m.type,
+                    externalUrl: m.url,
+                  }));
+                }
+                nextTotalPages = 1;
+              } else if (activeDiscoverFilter.type === 'company') {
+                const res = await MangaUpdatesService.getPublisherDetails(
+                  Number(activeDiscoverFilter.id),
+                  controller.signal
+                );
+                if (res) {
+                  mapped = res.works.map((m) => ({
+                    id: m.id,
+                    mediaType: 'manga',
+                    title: m.title,
+                    subtitle: [m.type, m.genres.slice(0, 2).join(', ')].filter(Boolean).join(' • ') || undefined,
+                    posterPath: m.coverUrl,
+                    releaseYear: m.year || undefined,
+                    voteAverage: m.bayesianRating ?? undefined,
+                    genres: m.genres,
+                    mangaType: m.type,
+                    externalUrl: m.url,
+                  }));
+                }
+                nextTotalPages = 1;
+              } else if (activeDiscoverFilter.type === 'country') {
+                const res = await MangaUpdatesService.searchByType(
+                  activeDiscoverFilter.code || activeDiscoverFilter.name,
+                  { page: pageToLoad, perPage: 25, signal: controller.signal }
+                );
+                mapped = res.items.map((m) => ({
+                  id: m.id,
+                  mediaType: 'manga',
+                  title: m.title,
+                  subtitle: [m.type, m.genres.slice(0, 2).join(', ')].filter(Boolean).join(' • ') || undefined,
+                  posterPath: m.coverUrl,
+                  releaseYear: m.year || undefined,
+                  voteAverage: m.bayesianRating ?? undefined,
+                  overview: m.description,
+                  genres: m.genres,
+                  totalChapters: m.latestChapter,
+                  mangaType: m.type,
+                  externalUrl: m.url,
+                }));
+                nextTotalPages = Math.max(1, Math.ceil(res.totalHits / res.perPage));
+              } else if (activeDiscoverFilter.type === 'genre') {
+                const res = await MangaUpdatesService.searchByGenre(activeDiscoverFilter.name, {
+                  page: pageToLoad,
+                  perPage: 25,
+                  signal: controller.signal,
+                });
+                mapped = res.items.map((m) => ({
+                  id: m.id,
+                  mediaType: 'manga',
+                  title: m.title,
+                  subtitle: [m.type, m.genres.slice(0, 2).join(', ')].filter(Boolean).join(' • ') || undefined,
+                  posterPath: m.coverUrl,
+                  releaseYear: m.year || undefined,
+                  voteAverage: m.bayesianRating ?? undefined,
+                  overview: m.description,
+                  genres: m.genres,
+                  totalChapters: m.latestChapter,
+                  mangaType: m.type,
+                  externalUrl: m.url,
+                }));
+                nextTotalPages = Math.max(1, Math.ceil(res.totalHits / res.perPage));
+              }
+            }
+          } else if (effectiveCategory === 'book') {
             if (!hardcoverApiToken) {
               setItems([]);
               return;
@@ -641,7 +957,10 @@ export default function DiscoverScreen() {
   }, [effectiveCategory, searchQuery, feedTab, multiFilter, activeDiscoverFilter, fetchMedia]);
 
   const handleRefresh = () => {
-    if (!effectiveCategory || (!isVideoCategory && !searchQuery.trim())) {
+    const hasNonVideoFilter = Boolean(
+      activeDiscoverFilter && (activeDiscoverFilter.provider || 'tmdb') !== 'tmdb'
+    );
+    if (!effectiveCategory || (!isVideoCategory && !searchQuery.trim() && !hasNonVideoFilter)) {
       setIsRefreshing(false);
       return;
     }
@@ -654,7 +973,10 @@ export default function DiscoverScreen() {
       return;
     }
     if (!isVideoCategory) {
-      if (!searchQuery.trim()) return;
+      const hasNonVideoFilter = Boolean(
+        activeDiscoverFilter && (activeDiscoverFilter.provider || 'tmdb') !== 'tmdb'
+      );
+      if (!searchQuery.trim() && !hasNonVideoFilter) return;
       fetchMedia(page + 1, true);
       return;
     }
@@ -673,8 +995,18 @@ export default function DiscoverScreen() {
     if (cat === 'all_video' || cat === 'movie' || cat === 'tv') {
       const tmdbFormat: 'all' | TmdbMediaType = cat === 'all_video' ? 'all' : cat;
       setMultiFilter((prev) => ({ ...prev, mediaType: tmdbFormat }));
+      if (activeDiscoverFilter && (activeDiscoverFilter.provider || 'tmdb') !== 'tmdb') {
+        setActiveDiscoverFilter(null);
+      }
     } else if (activeDiscoverFilter) {
-      setActiveDiscoverFilter(null);
+      const prov = activeDiscoverFilter.provider || 'tmdb';
+      const matchesCat =
+        (prov === 'hardcover' && (cat === 'book' || cat === 'audiobook')) ||
+        (prov === 'metron' && cat === 'comic') ||
+        (prov === 'mangaupdates' && cat === 'manga');
+      if (!matchesCat) {
+        setActiveDiscoverFilter(null);
+      }
     }
   };
 
@@ -1347,8 +1679,10 @@ export default function DiscoverScreen() {
           </ScrollView>
         )}
 
-        {/* Entity Filter Banner from external sheets */}
-        {isVideoCategory && activeDiscoverFilter && (
+        {/* Entity Filter Banner from external sheets (All Providers) */}
+        {activeDiscoverFilter &&
+          ((isVideoCategory && (activeDiscoverFilter.provider || 'tmdb') === 'tmdb') ||
+            (!isVideoCategory && (activeDiscoverFilter.provider || 'tmdb') !== 'tmdb')) && (
           <View style={styles.activeFilterBanner}>
             <View style={styles.activeFilterBadge}>
               {activeDiscoverFilter.type === 'country' ? (
@@ -1366,6 +1700,12 @@ export default function DiscoverScreen() {
                       ? 'pricetag'
                       : activeDiscoverFilter.type === 'provider'
                       ? 'tv'
+                      : activeDiscoverFilter.type === 'book_series'
+                      ? 'layers'
+                      : activeDiscoverFilter.type === 'character'
+                      ? 'person-circle'
+                      : activeDiscoverFilter.type === 'arc'
+                      ? 'git-branch'
                       : 'business'
                   }
                   size={13 * textScale}
@@ -1376,12 +1716,22 @@ export default function DiscoverScreen() {
                 {activeDiscoverFilter.type === 'country'
                   ? 'Origin:'
                   : activeDiscoverFilter.type === 'person'
-                  ? 'Person:'
+                  ? isVideoCategory
+                    ? 'Person:'
+                    : 'Creator:'
                   : activeDiscoverFilter.type === 'genre'
                   ? 'Genre:'
                   : activeDiscoverFilter.type === 'provider'
                   ? 'Streaming on:'
-                  : 'Studio:'}{' '}
+                  : activeDiscoverFilter.type === 'book_series'
+                  ? 'Series:'
+                  : activeDiscoverFilter.type === 'character'
+                  ? 'Character:'
+                  : activeDiscoverFilter.type === 'arc'
+                  ? 'Story Arc:'
+                  : isVideoCategory
+                  ? 'Studio:'
+                  : 'Publisher:'}{' '}
                 <Text style={styles.activeFilterName}>{activeDiscoverFilter.name}</Text>
               </Text></View>
 
@@ -1481,8 +1831,8 @@ export default function DiscoverScreen() {
             effectiveCategory !== null && items.length > 0 ? (
               <View style={styles.listHeader}>
                 <Text style={[styles.listHeaderTitle, { color: colors.text, fontSize: 13 * headerScale }]}>
-                  {activeDiscoverFilter && isVideoCategory
-                    ? `Filtered by ${activeDiscoverFilter.name} (${items.length})`
+                  {activeDiscoverFilter
+                    ? `${activeDiscoverFilter.type === 'book_series' ? 'Series' : 'Filtered by'}: ${activeDiscoverFilter.name} (${items.length})`
                     : searchQuery.trim() && isVideoCategory && activeFilterCount > 0
                     ? `Filtered results for "${searchQuery.trim()}" (${items.length})`
                     : searchQuery.trim()
@@ -1510,7 +1860,7 @@ export default function DiscoverScreen() {
           }
           ListEmptyComponent={
             hasAnyConfiguredProvider ? (
-              !isVideoCategory && !searchQuery.trim() && emptyNonVideoPrompt ? (
+              !isVideoCategory && !searchQuery.trim() && !activeDiscoverFilter && emptyNonVideoPrompt ? (
                 <View style={styles.emptyContainer}>
                   <Ionicons name={emptyNonVideoPrompt.icon} size={48} color={colors.textMuted} />
                   <Text style={[styles.emptyTitle, { color: colors.text }]}>{emptyNonVideoPrompt.title}</Text>
@@ -1521,11 +1871,11 @@ export default function DiscoverScreen() {
                   <Ionicons name="search-outline" size={48} color={colors.textMuted} />
                   <Text style={[styles.emptyTitle, { color: colors.text }]}>No titles found</Text>
                   <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
-                    {searchQuery.trim() || (isVideoCategory && (hasActiveCustomFilters || activeDiscoverFilter))
+                    {searchQuery.trim() || activeDiscoverFilter || (isVideoCategory && hasActiveCustomFilters)
                       ? 'Try clearing or adjusting your search query or filters'
                       : 'Pull down to refresh'}
                   </Text>
-                  {(searchQuery.trim().length > 0 || (isVideoCategory && (hasActiveCustomFilters || activeDiscoverFilter !== null))) && (
+                  {(searchQuery.trim().length > 0 || activeDiscoverFilter !== null || (isVideoCategory && hasActiveCustomFilters)) && (
                     <Pressable
                       style={[styles.emptyResetBtn, { backgroundColor: colors.primary }]}
                       onPress={() => {

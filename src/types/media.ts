@@ -179,10 +179,12 @@ export interface DiscoverMediaItem {
   narrators?: string[];
   totalPages?: number | null;
   totalAudioSeconds?: number | null;
+  seriesId?: number | null;
   seriesName?: string;
   seriesPosition?: number | null;
   seriesBooksCount?: number | null;
   publisher?: string;
+  originCountry?: string;
   comicCategory?: 'single_issue' | 'collected' | 'one_shot';
   totalIssues?: number | null;
   comicVolume?: number | null;
@@ -237,6 +239,7 @@ export interface TrackedItem {
   editionId?: number | null;
   editionFormat?: string;
   isbn?: string;
+  seriesId?: number | null;
   seriesName?: string;
   seriesPosition?: number | null;
   seriesBooksCount?: number | null;
@@ -452,15 +455,32 @@ export const SIZING_PRESETS: Record<DensityPreset, SizingConfig> = {
   },
 };
 
-export type EntityType = 'person' | 'company' | 'network' | 'genre' | 'provider' | 'country';
+export type EntityType =
+  | 'person'
+  | 'company'
+  | 'network'
+  | 'genre'
+  | 'provider'
+  | 'country'
+  | 'book_series'
+  | 'character'
+  | 'arc';
 
 export interface EntitySelection {
+  provider?: MediaProviderId;
+  mediaType?: MediaType;
   type: EntityType;
-  id: number;
+  id: number | string;
   name: string;
   role?: string;
   logoPath?: string | null;
   profilePath?: string | null;
+  imageUrl?: string | null;
+  externalUrl?: string | null;
+  extra?: {
+    countryCode?: string;
+    mangaType?: string;
+  };
 }
 
 export interface PersonFullDetails {
@@ -492,6 +512,8 @@ export interface GenreFullDetails {
 }
 
 export interface DiscoverFilter {
+  provider?: MediaProviderId;
+  mediaType?: MediaType;
   type: EntityType;
   id: number | string;
   name: string;

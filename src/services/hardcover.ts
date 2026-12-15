@@ -15,6 +15,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const HARDCOVER_CACHE_TTL = {
   SEARCH: 30 * 60 * 1000,
   BOOK_DETAIL: 30 * DAY_MS,
+  SERIES_DETAIL: 7 * DAY_MS,
+  ENTITY_DETAIL: 30 * DAY_MS,
+  CROSS_LINK_MISS: 7 * DAY_MS,
 } as const;
 
 export type HardcoverPriorityLane = 'interactive' | 'background';
@@ -42,6 +45,26 @@ export interface HardcoverSeriesRef {
   booksCount?: number | null;
 }
 
+export interface HardcoverContributorRef {
+  id: number;
+  name: string;
+  role: string;
+  slug?: string;
+  imageUrl?: string | null;
+}
+
+export interface HardcoverPublisherRef {
+  id: number;
+  name: string;
+  slug?: string;
+}
+
+export interface HardcoverPlatformLink {
+  platformName: string;
+  url: string;
+  externalId?: string;
+}
+
 export interface HardcoverEditionInfo {
   id: number;
   title?: string;
@@ -50,6 +73,11 @@ export interface HardcoverEditionInfo {
   pages: number | null;
   audioSeconds: number | null;
   narrators: string[];
+  narratorRefs?: HardcoverContributorRef[];
+  publisher?: HardcoverPublisherRef | null;
+  countryCode?: string | null;
+  countryName?: string | null;
+  platformLinks?: HardcoverPlatformLink[];
   isbn13?: string;
   isbn10?: string;
   asin?: string;
@@ -78,8 +106,44 @@ export interface HardcoverBookSummary {
 export interface HardcoverBookDetail extends HardcoverBookSummary {
   description: string;
   releaseDate?: string;
+  contributors: HardcoverContributorRef[];
+  publishers: HardcoverPublisherRef[];
+  originCountry?: string | null;
+  platformLinks: HardcoverPlatformLink[];
   editions: HardcoverEditionInfo[];
   audiobookEditions: HardcoverEditionInfo[];
+}
+
+export interface HardcoverAuthorDetail {
+  id: number;
+  name: string;
+  slug?: string;
+  bio?: string;
+  bornDate?: string | null;
+  deathDate?: string | null;
+  location?: string | null;
+  countryCode?: string | null;
+  booksCount?: number;
+  imageUrl?: string | null;
+  works: HardcoverBookSummary[];
+}
+
+export interface HardcoverSeriesDetail {
+  id: number;
+  name: string;
+  slug?: string;
+  description?: string;
+  booksCount?: number | null;
+  isCompleted?: boolean;
+  books: (HardcoverBookSummary & { position?: number | null })[];
+}
+
+export interface HardcoverPublisherDetail {
+  id: number;
+  name: string;
+  slug?: string;
+  editionsCount?: number | null;
+  works: HardcoverBookSummary[];
 }
 
 export interface HardcoverSearchResult {
@@ -701,6 +765,10 @@ const BOOK_DETAIL_QUERY = `
         author {
           id
           name
+          slug
+          image {
+            url
+          }
         }
       }
       book_series {
@@ -708,6 +776,102 @@ const BOOK_DETAIL_QUERY = `
         series {
           id
           name
+          slug
+          books_count
+        }
+      }
+      book_mappings(limit: 12) {
+        external_id
+        platform {
+          id
+          name
+          url
+        }
+      }
+      editions(order_by: { users_count: desc }, limit: 25) {
+        id
+        title
+        edition_format
+        pages
+        audio_seconds
+        isbn_13
+        isbn_10
+        asin
+        release_date
+        image {
+          url
+        }
+        reading_format {
+          format
+        }
+        publisher {
+          id
+          name
+          slug
+        }
+        country {
+          id
+          name
+          code2
+        }
+        book_mappings(limit: 8) {
+          external_id
+          platform {
+            id
+            name
+            url
+          }
+        }
+        contributions {
+          contribution
+          author {
+            id
+            name
+            slug
+            image {
+              url
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+const BOOK_DETAIL_FALLBACK_QUERY = `
+  query GetBookDetailsBasic($id: Int!) {
+    books(where: { id: { _eq: $id } }, limit: 1) {
+      id
+      title
+      subtitle
+      slug
+      description
+      pages
+      release_date
+      release_year
+      rating
+      ratings_count
+      cached_tags
+      image {
+        url
+      }
+      contributions {
+        contribution
+        author {
+          id
+          name
+          slug
+          image {
+            url
+          }
+        }
+      }
+      book_series {
+        position
+        series {
+          id
+          name
+          slug
           books_count
         }
       }
@@ -727,17 +891,285 @@ const BOOK_DETAIL_QUERY = `
         reading_format {
           format
         }
+        publisher {
+          id
+          name
+          slug
+        }
         contributions {
           contribution
           author {
             id
             name
+            slug
+            image {
+              url
+            }
           }
         }
       }
     }
   }
 `;
+
+const AUTHOR_DETAIL_QUERY = `
+  query GetAuthorDetails($id: Int!) {
+    authors(where: { id: { _eq: $id } }, limit: 1) {
+      id
+      name
+      slug
+      bio
+      born_date
+      death_date
+      location
+      books_count
+      image {
+        url
+      }
+      country {
+        code2
+        name
+      }
+      contributions(limit: 40, order_by: { id: desc }) {
+        contribution
+        book {
+          id
+          title
+          subtitle
+          slug
+          pages
+          audio_seconds
+          release_year
+          rating
+          ratings_count
+          cached_tags
+          image {
+            url
+          }
+          contributions {
+            contribution
+            author {
+              id
+              name
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+const AUTHOR_DETAIL_FALLBACK_QUERY = `
+  query GetAuthorDetailsBasic($id: Int!) {
+    authors(where: { id: { _eq: $id } }, limit: 1) {
+      id
+      name
+      slug
+      bio
+      born_date
+      death_date
+      location
+      books_count
+      image {
+        url
+      }
+      contributions(limit: 40, order_by: { id: desc }) {
+        contribution
+        book {
+          id
+          title
+          subtitle
+          slug
+          pages
+          audio_seconds
+          release_year
+          rating
+          ratings_count
+          cached_tags
+          image {
+            url
+          }
+          contributions {
+            contribution
+            author {
+              id
+              name
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+const SERIES_DETAIL_QUERY = `
+  query GetSeriesDetails($id: Int!) {
+    series(where: { id: { _eq: $id } }, limit: 1) {
+      id
+      name
+      slug
+      description
+      books_count
+      is_completed
+      book_series(order_by: { position: asc }) {
+        position
+        book {
+          id
+          title
+          subtitle
+          slug
+          pages
+          audio_seconds
+          release_year
+          rating
+          ratings_count
+          cached_tags
+          image {
+            url
+          }
+          contributions {
+            contribution
+            author {
+              id
+              name
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+const PUBLISHER_DETAIL_QUERY = `
+  query GetPublisherDetails($id: Int!) {
+    publishers(where: { id: { _eq: $id } }, limit: 1) {
+      id
+      name
+      slug
+      editions_count
+      editions(order_by: { users_count: desc }, limit: 40) {
+        book {
+          id
+          title
+          subtitle
+          slug
+          pages
+          audio_seconds
+          release_year
+          rating
+          ratings_count
+          cached_tags
+          image {
+            url
+          }
+          contributions {
+            contribution
+            author {
+              id
+              name
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+interface RawGraphqlBookSummary {
+  id: number;
+  title?: string | null;
+  subtitle?: string | null;
+  slug?: string | null;
+  pages?: number | null;
+  audio_seconds?: number | null;
+  release_year?: number | null;
+  rating?: number | null;
+  ratings_count?: number | null;
+  cached_tags?: unknown;
+  image?: { url?: string | null } | null;
+  contributions?: { contribution?: string | null; author?: { id: number; name: string } | null }[];
+}
+
+function normalizeGraphqlBookSummary(raw: RawGraphqlBookSummary): HardcoverBookSummary | null {
+  if (!raw || !raw.id) return null;
+  const { genres, tags } = extractCachedTags(raw.cached_tags);
+  const authors = (raw.contributions || [])
+    .filter((c) => {
+      const role = (c.contribution || '').toLowerCase();
+      return !role || role.includes('author') || role.includes('writer');
+    })
+    .map((c) => c.author?.name)
+    .filter((n): n is string => Boolean(n));
+
+  return {
+    id: raw.id,
+    title: raw.title || 'Untitled Book',
+    subtitle: raw.subtitle || undefined,
+    slug: raw.slug || undefined,
+    authors: Array.from(new Set(authors)),
+    releaseYear: typeof raw.release_year === 'number' ? raw.release_year : null,
+    pages: typeof raw.pages === 'number' && raw.pages > 0 ? raw.pages : null,
+    audioSeconds: typeof raw.audio_seconds === 'number' && raw.audio_seconds > 0 ? raw.audio_seconds : null,
+    hasAudiobook: typeof raw.audio_seconds === 'number' && raw.audio_seconds > 0,
+    rating: typeof raw.rating === 'number' ? raw.rating : undefined,
+    ratingsCount: typeof raw.ratings_count === 'number' ? raw.ratings_count : undefined,
+    genres,
+    tags,
+    coverUrl: raw.image?.url || null,
+  };
+}
+
+function buildPlatformLink(
+  platformName?: string | null,
+  platformUrl?: string | null,
+  externalId?: string | null
+): HardcoverPlatformLink | null {
+  const name = (platformName || '').trim();
+  if (!name) return null;
+  const ext = (externalId || '').trim();
+  const baseUrl = (platformUrl || '').trim();
+  const lower = name.toLowerCase();
+
+  let targetUrl = '';
+  if (/^https?:\/\//i.test(ext)) {
+    targetUrl = ext;
+  } else if (lower.includes('audible') && ext) {
+    targetUrl = `https://www.audible.com/pd/${encodeURIComponent(ext)}`;
+  } else if (lower.includes('amazon') && ext) {
+    targetUrl = `https://www.amazon.com/dp/${encodeURIComponent(ext)}`;
+  } else if (lower.includes('goodreads') && ext) {
+    targetUrl = `https://www.goodreads.com/book/show/${encodeURIComponent(ext)}`;
+  } else if (lower.includes('storygraph') && ext) {
+    targetUrl = `https://app.thestorygraph.com/books/${encodeURIComponent(ext)}`;
+  } else if (lower.includes('open library') || lower.includes('openlibrary')) {
+    if (ext) targetUrl = `https://openlibrary.org/books/${encodeURIComponent(ext)}`;
+  } else if (lower.includes('google') && ext) {
+    targetUrl = `https://books.google.com/books?id=${encodeURIComponent(ext)}`;
+  } else if (lower.includes('librarything') && ext) {
+    targetUrl = `https://www.librarything.com/work/${encodeURIComponent(ext)}`;
+  } else if (lower.includes('bookshop') && ext) {
+    targetUrl = `https://bookshop.org/a/${encodeURIComponent(ext)}`;
+  } else if (lower.includes('kobo') && ext) {
+    targetUrl = `https://www.kobo.com/ebook/${encodeURIComponent(ext)}`;
+  } else if (/^https?:\/\//i.test(baseUrl)) {
+    targetUrl = baseUrl;
+  }
+
+  if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return null;
+  return {
+    platformName: name,
+    url: targetUrl,
+    externalId: ext || undefined,
+  };
+}
+
+function normalizeMatchText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/['"`’]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
 
 function extractCachedTags(rawCachedTags: unknown): { genres: string[]; tags: string[] } {
   const genres: string[] = [];
@@ -985,7 +1417,8 @@ export const HardcoverService = {
   },
 
   /**
-   * Fetch full book & audiobook edition details in a single GraphQL request.
+   * Fetch full book & audiobook edition details in a single GraphQL request,
+   * falling back automatically if optional permission-restricted fields fail.
    */
   async getBookDetails(
     bookId: number,
@@ -994,6 +1427,21 @@ export const HardcoverService = {
   ): Promise<HardcoverBookDetail | null> {
     const cleanToken = normalizeHardcoverToken(token);
     if (!bookId || !cleanToken) return null;
+
+    interface RawContribution {
+      contribution?: string | null;
+      author?: {
+        id: number;
+        name: string;
+        slug?: string | null;
+        image?: { url?: string | null } | null;
+      } | null;
+    }
+
+    interface RawBookMapping {
+      external_id?: string | null;
+      platform?: { id: number; name?: string | null; url?: string | null } | null;
+    }
 
     interface RawEdition {
       id: number;
@@ -1007,7 +1455,10 @@ export const HardcoverService = {
       release_date?: string | null;
       image?: { url?: string | null } | null;
       reading_format?: { format?: string | null } | null;
-      contributions?: { contribution?: string | null; author?: { id: number; name: string } | null }[];
+      publisher?: { id: number; name?: string | null; slug?: string | null } | null;
+      country?: { id?: number; name?: string | null; code2?: string | null } | null;
+      book_mappings?: RawBookMapping[];
+      contributions?: RawContribution[];
     }
 
     interface RawBook {
@@ -1023,16 +1474,18 @@ export const HardcoverService = {
       ratings_count?: number | null;
       cached_tags?: unknown;
       image?: { url?: string | null } | null;
-      contributions?: { contribution?: string | null; author?: { id: number; name: string } | null }[];
+      contributions?: RawContribution[];
       book_series?: {
         position?: number | null;
-        series?: { id: number; name: string; books_count?: number | null } | null;
+        series?: { id: number; name: string; slug?: string | null; books_count?: number | null } | null;
       }[];
+      book_mappings?: RawBookMapping[];
       editions?: RawEdition[];
     }
 
-    const res = await scheduler.executeQuery<{ books?: RawBook[] }>({
-      cacheKey: `hc_book_${bookId}`,
+    const cacheKey = `hc_book_v2_${bookId}`;
+    let res = await scheduler.executeQuery<{ books?: RawBook[] }>({
+      cacheKey,
       query: BOOK_DETAIL_QUERY,
       variables: { id: bookId },
       token: cleanToken,
@@ -1040,6 +1493,22 @@ export const HardcoverService = {
       ttlMs: HARDCOVER_CACHE_TTL.BOOK_DETAIL,
       signal,
     });
+
+    if (res.errors && res.errors.length > 0 && !res.data?.books?.[0]) {
+      res = await scheduler.executeQuery<{ books?: RawBook[] }>({
+        cacheKey,
+        query: BOOK_DETAIL_FALLBACK_QUERY,
+        variables: { id: bookId },
+        token: cleanToken,
+        lane: 'interactive',
+        ttlMs: HARDCOVER_CACHE_TTL.BOOK_DETAIL,
+        skipCache: true,
+        signal,
+      });
+      if (res.status >= 200 && res.status < 300 && res.data?.books?.[0]) {
+        await writeCacheEnvelope(cacheKey, res.data, HARDCOVER_CACHE_TTL.BOOK_DETAIL);
+      }
+    }
 
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`Hardcover book detail failed (HTTP ${res.status})`);
@@ -1049,6 +1518,25 @@ export const HardcoverService = {
     if (!raw) return null;
 
     const { genres, tags } = extractCachedTags(raw.cached_tags);
+
+    const contributorMap = new Map<string, HardcoverContributorRef>();
+    const addContributor = (c: RawContribution, defaultRole: string) => {
+      if (!c?.author?.id || !c.author.name) return;
+      const role = (c.contribution || '').trim() || defaultRole;
+      const key = `${c.author.id}:${role.toLowerCase()}`;
+      if (!contributorMap.has(key)) {
+        contributorMap.set(key, {
+          id: c.author.id,
+          name: c.author.name,
+          role,
+          slug: c.author.slug || undefined,
+          imageUrl: c.author.image?.url || null,
+        });
+      }
+    };
+
+    (raw.contributions || []).forEach((c) => addContributor(c, 'Author'));
+
     const authors = (raw.contributions || [])
       .filter((c) => {
         const role = (c.contribution || '').toLowerCase();
@@ -1057,11 +1545,76 @@ export const HardcoverService = {
       .map((c) => c.author?.name)
       .filter((n): n is string => Boolean(n));
 
+    const publisherMap = new Map<number, HardcoverPublisherRef>();
+    const platformLinkMap = new Map<string, HardcoverPlatformLink>();
+
+    const registerMapping = (m: RawBookMapping) => {
+      const link = buildPlatformLink(m.platform?.name, m.platform?.url, m.external_id);
+      if (link && !platformLinkMap.has(link.url)) {
+        platformLinkMap.set(link.url, link);
+      }
+    };
+
+    (raw.book_mappings || []).forEach(registerMapping);
+
     const editions: HardcoverEditionInfo[] = (raw.editions || []).map((ed) => {
-      const narrators = (ed.contributions || [])
-        .filter((c) => (c.contribution || '').toLowerCase().includes('narrator'))
-        .map((c) => c.author?.name)
-        .filter((n): n is string => Boolean(n));
+      const narratorRefs: HardcoverContributorRef[] = [];
+      const narrators: string[] = [];
+      (ed.contributions || []).forEach((c) => {
+        const roleLower = (c.contribution || '').toLowerCase();
+        if (roleLower.includes('narrator') && c.author?.id && c.author.name) {
+          narrators.push(c.author.name);
+          narratorRefs.push({
+            id: c.author.id,
+            name: c.author.name,
+            role: c.contribution || 'Narrator',
+            slug: c.author.slug || undefined,
+            imageUrl: c.author.image?.url || null,
+          });
+          addContributor(c, 'Narrator');
+        }
+      });
+
+      let pubRef: HardcoverPublisherRef | null = null;
+      if (ed.publisher?.id && ed.publisher.name) {
+        pubRef = {
+          id: ed.publisher.id,
+          name: ed.publisher.name,
+          slug: ed.publisher.slug || undefined,
+        };
+        if (!publisherMap.has(pubRef.id)) {
+          publisherMap.set(pubRef.id, pubRef);
+        }
+      }
+
+      const edLinks: HardcoverPlatformLink[] = [];
+      (ed.book_mappings || []).forEach((m) => {
+        const link = buildPlatformLink(m.platform?.name, m.platform?.url, m.external_id);
+        if (link) {
+          edLinks.push(link);
+          if (!platformLinkMap.has(link.url)) {
+            platformLinkMap.set(link.url, link);
+          }
+        }
+      });
+
+      if (ed.asin) {
+        const fmt = `${ed.edition_format || ''} ${ed.reading_format?.format || ''}`.toLowerCase();
+        const isAud = Boolean(ed.audio_seconds) || fmt.includes('audio') || fmt.includes('listen');
+        const asinLink = buildPlatformLink(
+          isAud ? 'Audible' : 'Amazon',
+          undefined,
+          ed.asin
+        );
+        if (asinLink) {
+          edLinks.push(asinLink);
+          if (!platformLinkMap.has(asinLink.url)) {
+            platformLinkMap.set(asinLink.url, asinLink);
+          }
+        }
+      }
+
+      const code2 = ed.country?.code2?.trim().toUpperCase() || null;
 
       return {
         id: ed.id,
@@ -1072,6 +1625,11 @@ export const HardcoverService = {
         audioSeconds:
           typeof ed.audio_seconds === 'number' && ed.audio_seconds > 0 ? ed.audio_seconds : null,
         narrators: Array.from(new Set(narrators)),
+        narratorRefs,
+        publisher: pubRef,
+        countryCode: code2,
+        countryName: ed.country?.name || null,
+        platformLinks: edLinks,
         isbn13: ed.isbn_13 || undefined,
         isbn10: ed.isbn_10 || undefined,
         asin: ed.asin || undefined,
@@ -1079,6 +1637,16 @@ export const HardcoverService = {
         coverUrl: ed.image?.url || null,
       };
     });
+
+    if (raw.slug) {
+      const hcUrl = `https://hardcover.app/books/${raw.slug}`;
+      if (!platformLinkMap.has(hcUrl)) {
+        platformLinkMap.set(hcUrl, { platformName: 'Hardcover', url: hcUrl });
+      }
+    }
+
+    const originCountry =
+      editions.find((ed) => ed.countryCode && ed.countryCode.length === 2)?.countryCode || null;
 
     const audiobookEditions = editions.filter((ed) => {
       const fmt = `${ed.editionFormat || ''} ${ed.readingFormat || ''}`.toLowerCase();
@@ -1095,6 +1663,10 @@ export const HardcoverService = {
       slug: raw.slug || undefined,
       description: raw.description || '',
       authors: Array.from(new Set(authors)),
+      contributors: Array.from(contributorMap.values()),
+      publishers: Array.from(publisherMap.values()),
+      originCountry,
+      platformLinks: Array.from(platformLinkMap.values()),
       releaseDate: raw.release_date || undefined,
       releaseYear: typeof raw.release_year === 'number' ? raw.release_year : null,
       pages: typeof raw.pages === 'number' && raw.pages > 0 ? raw.pages : null,
@@ -1116,5 +1688,307 @@ export const HardcoverService = {
       editions,
       audiobookEditions,
     };
+  },
+
+  /**
+   * Fetch author / narrator bio, portrait, and bibliography for EntityModal & Discover.
+   */
+  async getAuthorDetails(
+    authorId: number,
+    token: string,
+    signal?: AbortSignal,
+    fallbackName?: string
+  ): Promise<HardcoverAuthorDetail | null> {
+    const cleanToken = normalizeHardcoverToken(token);
+    if (!authorId || !cleanToken) return null;
+
+    interface RawAuthor {
+      id: number;
+      name: string;
+      slug?: string | null;
+      bio?: string | null;
+      born_date?: string | null;
+      death_date?: string | null;
+      location?: string | null;
+      books_count?: number | null;
+      image?: { url?: string | null } | null;
+      country?: { code2?: string | null; name?: string | null } | null;
+      contributions?: { contribution?: string | null; book?: RawGraphqlBookSummary | null }[];
+    }
+
+    const cacheKey = `hc_author_${authorId}`;
+    let res = await scheduler.executeQuery<{ authors?: RawAuthor[] }>({
+      cacheKey,
+      query: AUTHOR_DETAIL_QUERY,
+      variables: { id: authorId },
+      token: cleanToken,
+      lane: 'interactive',
+      ttlMs: HARDCOVER_CACHE_TTL.ENTITY_DETAIL,
+      signal,
+    });
+
+    if (res.errors && res.errors.length > 0 && !res.data?.authors?.[0]) {
+      res = await scheduler.executeQuery<{ authors?: RawAuthor[] }>({
+        cacheKey,
+        query: AUTHOR_DETAIL_FALLBACK_QUERY,
+        variables: { id: authorId },
+        token: cleanToken,
+        lane: 'interactive',
+        ttlMs: HARDCOVER_CACHE_TTL.ENTITY_DETAIL,
+        skipCache: true,
+        signal,
+      });
+      if (res.status >= 200 && res.status < 300 && res.data?.authors?.[0]) {
+        await writeCacheEnvelope(cacheKey, res.data, HARDCOVER_CACHE_TTL.ENTITY_DETAIL);
+      }
+    }
+
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`Hardcover author lookup failed (HTTP ${res.status})`);
+    }
+
+    const raw = res.data?.authors?.[0];
+    if (!raw) return null;
+
+    const worksMap = new Map<number, HardcoverBookSummary>();
+    for (const c of raw.contributions || []) {
+      if (!c?.book) continue;
+      const summary = normalizeGraphqlBookSummary(c.book);
+      if (summary && !isHardcoverComicTags([...summary.genres, ...summary.tags]) && !worksMap.has(summary.id)) {
+        worksMap.set(summary.id, summary);
+      }
+    }
+
+    let works = Array.from(worksMap.values());
+    if (works.length === 0 && (raw.name || fallbackName)) {
+      try {
+        const searchFallback = await this.searchBooks(raw.name || fallbackName || '', cleanToken, 1, 15, {
+          excludeComics: true,
+          signal,
+        });
+        works = searchFallback.items;
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return {
+      id: raw.id,
+      name: raw.name,
+      slug: raw.slug || undefined,
+      bio: raw.bio || undefined,
+      bornDate: raw.born_date || null,
+      deathDate: raw.death_date || null,
+      location: raw.location || null,
+      countryCode: raw.country?.code2?.trim().toUpperCase() || null,
+      booksCount: typeof raw.books_count === 'number' ? raw.books_count : works.length,
+      imageUrl: raw.image?.url || null,
+      works,
+    };
+  },
+
+  /**
+   * Fetch all books in a Hardcover series ordered by reading position.
+   */
+  async getSeriesDetails(
+    seriesId: number,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<HardcoverSeriesDetail | null> {
+    const cleanToken = normalizeHardcoverToken(token);
+    if (!seriesId || !cleanToken) return null;
+
+    interface RawSeries {
+      id: number;
+      name: string;
+      slug?: string | null;
+      description?: string | null;
+      books_count?: number | null;
+      is_completed?: boolean | null;
+      book_series?: { position?: number | null; book?: RawGraphqlBookSummary | null }[];
+    }
+
+    const res = await scheduler.executeQuery<{ series?: RawSeries[] }>({
+      cacheKey: `hc_series_${seriesId}`,
+      query: SERIES_DETAIL_QUERY,
+      variables: { id: seriesId },
+      token: cleanToken,
+      lane: 'interactive',
+      ttlMs: HARDCOVER_CACHE_TTL.SERIES_DETAIL,
+      signal,
+    });
+
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`Hardcover series lookup failed (HTTP ${res.status})`);
+    }
+
+    const raw = res.data?.series?.[0];
+    if (!raw) return null;
+
+    const booksMap = new Map<number, HardcoverBookSummary & { position?: number | null }>();
+    for (const bs of raw.book_series || []) {
+      if (!bs?.book) continue;
+      const summary = normalizeGraphqlBookSummary(bs.book);
+      if (!summary) continue;
+      const existing = booksMap.get(summary.id);
+      if (!existing) {
+        booksMap.set(summary.id, {
+          ...summary,
+          position: typeof bs.position === 'number' ? bs.position : null,
+          series: {
+            seriesId: raw.id,
+            seriesName: raw.name,
+            position: typeof bs.position === 'number' ? bs.position : null,
+            booksCount: raw.books_count ?? null,
+          },
+        });
+      }
+    }
+
+    const books = Array.from(booksMap.values()).sort(
+      (a, b) => (a.position ?? 9999) - (b.position ?? 9999)
+    );
+
+    return {
+      id: raw.id,
+      name: raw.name,
+      slug: raw.slug || undefined,
+      description: raw.description || undefined,
+      booksCount: raw.books_count ?? books.length,
+      isCompleted: Boolean(raw.is_completed),
+      books,
+    };
+  },
+
+  /**
+   * Fetch publisher info & notable published books from Hardcover.
+   */
+  async getPublisherDetails(
+    publisherId: number,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<HardcoverPublisherDetail | null> {
+    const cleanToken = normalizeHardcoverToken(token);
+    if (!publisherId || !cleanToken) return null;
+
+    interface RawPublisher {
+      id: number;
+      name?: string | null;
+      slug?: string | null;
+      editions_count?: number | null;
+      editions?: { book?: RawGraphqlBookSummary | null }[];
+    }
+
+    const res = await scheduler.executeQuery<{ publishers?: RawPublisher[] }>({
+      cacheKey: `hc_publisher_${publisherId}`,
+      query: PUBLISHER_DETAIL_QUERY,
+      variables: { id: publisherId },
+      token: cleanToken,
+      lane: 'interactive',
+      ttlMs: HARDCOVER_CACHE_TTL.ENTITY_DETAIL,
+      signal,
+    });
+
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`Hardcover publisher lookup failed (HTTP ${res.status})`);
+    }
+
+    const raw = res.data?.publishers?.[0];
+    if (!raw) return null;
+
+    const worksMap = new Map<number, HardcoverBookSummary>();
+    for (const ed of raw.editions || []) {
+      if (!ed?.book) continue;
+      const summary = normalizeGraphqlBookSummary(ed.book);
+      if (summary && !isHardcoverComicTags([...summary.genres, ...summary.tags]) && !worksMap.has(summary.id)) {
+        worksMap.set(summary.id, summary);
+      }
+    }
+
+    return {
+      id: raw.id,
+      name: raw.name || 'Publisher',
+      slug: raw.slug || undefined,
+      editionsCount: raw.editions_count ?? null,
+      works: Array.from(worksMap.values()),
+    };
+  },
+
+  /**
+   * Search Hardcover books prioritizing items tagged with the selected genre name.
+   */
+  async searchBooksByGenre(
+    genreName: string,
+    token: string,
+    page: number = 1,
+    signal?: AbortSignal
+  ): Promise<HardcoverSearchResult> {
+    const res = await this.searchBooks(genreName, token, page, 20, {
+      excludeComics: true,
+      signal,
+    });
+    const targetLower = genreName.trim().toLowerCase();
+    const sorted = [...res.items].sort((a, b) => {
+      const aMatch = [...a.genres, ...a.tags].some((g) => g.toLowerCase() === targetLower) ? 1 : 0;
+      const bMatch = [...b.genres, ...b.tags].some((g) => g.toLowerCase() === targetLower) ? 1 : 0;
+      return bMatch - aMatch;
+    });
+    return { ...res, items: sorted };
+  },
+
+  /**
+   * Cross-provider purchase/storefront link lookup via Hardcover for Comics & Manga
+   * when the user has configured a Hardcover API token.
+   */
+  async findCrossProviderPurchaseLinks(
+    title: string,
+    token: string,
+    options?: { isbn?: string | null; signal?: AbortSignal }
+  ): Promise<{ hardcoverUrl?: string; links: HardcoverPlatformLink[] } | null> {
+    const cleanToken = normalizeHardcoverToken(token);
+    const cleanTitle = title.trim();
+    const cleanIsbn = options?.isbn?.trim() || '';
+    if (!cleanToken || (!cleanTitle && !cleanIsbn)) return null;
+
+    const cacheKey = `hc_crosslinks_${hashString(`${cleanIsbn}|${cleanTitle.toLowerCase()}`)}`;
+    const cached = await readCacheEnvelope<{ hardcoverUrl?: string; links: HardcoverPlatformLink[] } | null>(cacheKey);
+    if (cached) {
+      return cached.data;
+    }
+
+    try {
+      const searchRes = await this.searchBooks(cleanIsbn || cleanTitle, cleanToken, 1, 5, {
+        excludeComics: false,
+        signal: options?.signal,
+      });
+
+      const normTarget = normalizeMatchText(cleanTitle);
+      const matched =
+        searchRes.items.find((item) => {
+          const normItem = normalizeMatchText(item.title);
+          return normItem === normTarget || normItem.startsWith(normTarget) || normTarget.startsWith(normItem);
+        }) || (cleanIsbn ? searchRes.items[0] : undefined);
+
+      if (!matched) {
+        await writeCacheEnvelope(cacheKey, null, HARDCOVER_CACHE_TTL.CROSS_LINK_MISS);
+        return null;
+      }
+
+      const detail = await this.getBookDetails(matched.id, cleanToken, options?.signal);
+      if (!detail) {
+        await writeCacheEnvelope(cacheKey, null, HARDCOVER_CACHE_TTL.CROSS_LINK_MISS);
+        return null;
+      }
+
+      const hardcoverUrl = detail.slug ? `https://hardcover.app/books/${detail.slug}` : undefined;
+      const payload = {
+        hardcoverUrl,
+        links: detail.platformLinks,
+      };
+      await writeCacheEnvelope(cacheKey, payload, HARDCOVER_CACHE_TTL.BOOK_DETAIL);
+      return payload;
+    } catch {
+      return null;
+    }
   },
 };

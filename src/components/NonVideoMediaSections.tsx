@@ -7,245 +7,19 @@ import {
   ScrollView,
   TextInput,
   ActivityIndicator,
-  Linking,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
-import { MediaType } from '@/types/media';
 import { HardcoverEditionInfo } from '@/services/hardcover';
 import { MetronBaseIssue } from '@/services/metron';
 import { formatDateDisplay } from '@/utils/date';
 import { formatAudioDuration } from '@/utils/mediaHelpers';
-import { getTextScale, getHeaderScale } from '@/utils/sizing';
+import { getTextScale } from '@/utils/sizing';
 
 // ============================================================================
-// 1. Metadata Block for Books, Audiobooks, Comics, and Manga
-// ============================================================================
-
-interface NonVideoMetadataBlockProps {
-  mediaType: MediaType;
-  isLoading: boolean;
-  authors: string[];
-  narrators: string[];
-  publisher?: string;
-  imprint?: string;
-  seriesName?: string;
-  seriesPosition?: number | null;
-  seriesBooksCount?: number | null;
-  editionFormat?: string;
-  isbn?: string;
-  comicCategory?: 'single_issue' | 'collected' | 'one_shot';
-  comicSeriesStatus?: string;
-  mangaType?: string;
-  mangaStatus?: string;
-  genres: string[];
-  externalUrl?: string;
-}
-
-export function NonVideoMetadataBlock({
-  mediaType,
-  isLoading,
-  authors,
-  narrators,
-  publisher,
-  imprint,
-  seriesName,
-  seriesPosition,
-  seriesBooksCount,
-  editionFormat,
-  isbn,
-  comicCategory,
-  comicSeriesStatus,
-  mangaType,
-  mangaStatus,
-  genres,
-  externalUrl,
-}: NonVideoMetadataBlockProps) {
-  const { colors } = useAppTheme();
-  const { sizingConfig, triggerHaptic } = useMedia();
-  const textScale = getTextScale(sizingConfig?.textSize);
-  const headerScale = getHeaderScale(sizingConfig?.headerSize);
-
-  const sourceLabel =
-    mediaType === 'book' || mediaType === 'audiobook'
-      ? 'View on Hardcover'
-      : mediaType === 'comic'
-      ? 'View on Metron'
-      : 'View on MangaUpdates';
-
-  const seriesBadge = seriesName
-    ? seriesPosition
-      ? seriesBooksCount
-        ? `${seriesName} • Book ${seriesPosition} of ${seriesBooksCount}`
-        : `${seriesName} • #${seriesPosition}`
-      : seriesName
-    : null;
-
-  const comicCategoryLabel =
-    comicCategory === 'collected'
-      ? 'Collected Edition'
-      : comicCategory === 'one_shot'
-      ? 'One-Shot'
-      : comicCategory === 'single_issue'
-      ? 'Single Issues'
-      : null;
-
-  const hasAnyMeta =
-    isLoading ||
-    authors.length > 0 ||
-    narrators.length > 0 ||
-    Boolean(publisher) ||
-    Boolean(seriesBadge) ||
-    Boolean(editionFormat) ||
-    Boolean(comicSeriesStatus) ||
-    Boolean(mangaStatus) ||
-    genres.length > 0 ||
-    Boolean(externalUrl);
-
-  if (!hasAnyMeta) return null;
-
-  return (
-    <View style={[styles.metaContainer, { borderBottomColor: colors.divider }]}>
-      {isLoading && (
-        <View style={[styles.loadingBanner, { backgroundColor: colors.primaryBg }]}>
-          <ActivityIndicator size="small" color={colors.primary} />
-          <Text style={[styles.loadingBannerText, { color: colors.primary, fontSize: 11.5 * textScale }]}>
-            Loading details...
-          </Text>
-        </View>
-      )}
-
-      {/* Pill Badges Row (Series / Format / Status) */}
-      {(seriesBadge || editionFormat || comicCategoryLabel || comicSeriesStatus || mangaType || mangaStatus) && (
-        <View style={styles.metaBadgesWrap}>
-          {seriesBadge && (
-            <View style={[styles.metaBadgePill, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}>
-              <Ionicons name="layers-outline" size={12 * textScale} color={colors.primary} />
-              <Text style={[styles.metaBadgeText, { color: colors.primary, fontSize: 11 * textScale }]}>
-                {seriesBadge}
-              </Text>
-            </View>
-          )}
-          {editionFormat && (
-            <View style={[styles.metaBadgePill, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.metaBadgeText, { color: colors.text, fontSize: 11 * textScale }]}>
-                {editionFormat}
-              </Text>
-            </View>
-          )}
-          {comicCategoryLabel && (
-            <View style={[styles.metaBadgePill, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.metaBadgeText, { color: colors.text, fontSize: 11 * textScale }]}>
-                {comicCategoryLabel}
-              </Text>
-            </View>
-          )}
-          {comicSeriesStatus && (
-            <View style={[styles.metaBadgePill, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.metaBadgeText, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-                {comicSeriesStatus}
-              </Text>
-            </View>
-          )}
-          {mangaType && (
-            <View style={[styles.metaBadgePill, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}>
-              <Text style={[styles.metaBadgeText, { color: colors.primary, fontSize: 11 * textScale }]}>
-                {mangaType}
-              </Text>
-            </View>
-          )}
-          {mangaStatus && (
-            <View style={[styles.metaBadgePill, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.metaBadgeText, { color: colors.text, fontSize: 11 * textScale }]}>
-                {mangaStatus}
-              </Text>
-            </View>
-          )}
-        </View>
-      )}
-
-      {/* Key/Value Metadata Rows */}
-      {authors.length > 0 && (
-        <View style={styles.metaDetailRow}>
-          <Text style={[styles.metaDetailLabel, { color: colors.textSecondary, fontSize: 11.5 * textScale }]}>
-            {mediaType === 'manga' ? 'Creator(s):' : 'Author(s):'}
-          </Text>
-          <Text style={[styles.metaDetailValue, { color: colors.text, fontSize: 12 * textScale }]} selectable>
-            {authors.join(', ')}
-          </Text>
-        </View>
-      )}
-
-      {narrators.length > 0 && (
-        <View style={styles.metaDetailRow}>
-          <Text style={[styles.metaDetailLabel, { color: colors.textSecondary, fontSize: 11.5 * textScale }]}>
-            Narrator(s):
-          </Text>
-          <Text style={[styles.metaDetailValue, { color: colors.text, fontSize: 12 * textScale }]} selectable>
-            {narrators.join(', ')}
-          </Text>
-        </View>
-      )}
-
-      {publisher && (
-        <View style={styles.metaDetailRow}>
-          <Text style={[styles.metaDetailLabel, { color: colors.textSecondary, fontSize: 11.5 * textScale }]}>
-            Publisher:
-          </Text>
-          <Text style={[styles.metaDetailValue, { color: colors.text, fontSize: 12 * textScale }]} selectable>
-            {imprint ? `${publisher} (${imprint})` : publisher}
-          </Text>
-        </View>
-      )}
-
-      {isbn && (
-        <View style={styles.metaDetailRow}>
-          <Text style={[styles.metaDetailLabel, { color: colors.textSecondary, fontSize: 11.5 * textScale }]}>
-            ISBN:
-          </Text>
-          <Text style={[styles.metaDetailValue, { color: colors.textSecondary, fontSize: 11.5 * textScale }]} selectable>
-            {isbn}
-          </Text>
-        </View>
-      )}
-
-      {/* Genre Pills */}
-      {genres.length > 0 && (
-        <View style={styles.genresWrap}>
-          {genres.slice(0, 10).map((g, idx) => (
-            <View
-              key={`${g}-${idx}`}
-              style={[styles.genreChip, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.genreChipText, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
-                {g}
-              </Text>
-            </View>
-          ))}
-        </View>
-      )}
-
-      {/* Source Link */}
-      {externalUrl && (
-        <Pressable
-          style={({ pressed }) => [styles.sourceLinkBtn, { opacity: pressed ? 0.7 : 1 }]}
-          onPress={() => {
-            triggerHaptic('selection');
-            void Linking.openURL(externalUrl);
-          }}>
-          <Ionicons name="open-outline" size={13 * headerScale} color={colors.primary} />
-          <Text style={[styles.sourceLinkText, { color: colors.primary, fontSize: 12 * textScale }]}>
-            {sourceLabel}
-          </Text>
-        </Pressable>
-      )}
-    </View>
-  );
-}
-
-// ============================================================================
-// 2. Book Page & Edition Tracker
+// 1. Book Page & Edition Tracker
 // ============================================================================
 
 interface BookProgressSectionProps {
@@ -703,6 +477,11 @@ export function ComicIssuesSection({
                 onPress={() => {
                   triggerHaptic('selection');
                   onToggleIssue(issue);
+                }}
+                delayLongPress={350}
+                onLongPress={() => {
+                  triggerHaptic('impact');
+                  onOpenIssueDetail(issue);
                 }}>
                 <View style={styles.issueLeft}>
                   {issue.image ? (
@@ -990,79 +769,6 @@ export function MangaProgressSection({
 }
 
 const styles = StyleSheet.create({
-  metaContainer: {
-    paddingBottom: 12,
-    marginBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 8,
-  },
-  loadingBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 8,
-  },
-  loadingBannerText: {
-    fontWeight: '600',
-  },
-  metaBadgesWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  metaBadgePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 7,
-    borderWidth: 1,
-  },
-  metaBadgeText: {
-    fontWeight: '700',
-  },
-  metaDetailRow: {
-    flexDirection: 'row',
-    gap: 6,
-    alignItems: 'flex-start',
-  },
-  metaDetailLabel: {
-    fontWeight: '700',
-    minWidth: 74,
-  },
-  metaDetailValue: {
-    flex: 1,
-    fontWeight: '500',
-  },
-  genresWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 2,
-  },
-  genreChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  genreChipText: {
-    fontWeight: '600',
-  },
-  sourceLinkBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 5,
-    paddingTop: 2,
-  },
-  sourceLinkText: {
-    fontWeight: '700',
-    textDecorationLine: 'underline',
-  },
   progressCard: {
     borderRadius: 12,
     borderWidth: 1,
@@ -1124,12 +830,16 @@ const styles = StyleSheet.create({
   },
   numberInput: {
     minWidth: 74,
-    height: 36,
+    height: 38,
     borderRadius: 9,
     borderWidth: 1,
     textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
     fontSize: 15,
+    lineHeight: 20,
     fontWeight: '700',
+    paddingVertical: 0,
     paddingHorizontal: 10,
   },
   quickActionsRow: {

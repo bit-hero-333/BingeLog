@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Animated,
   PanResponder,
+  Linking,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,9 +19,17 @@ import {
   CompanyFullDetails,
   GenreFullDetails,
   TMDBMediaItem,
+  DiscoverMediaItem,
   DiscoverFilter,
+  MediaType,
 } from '@/types/media';
 import { TMDBService } from '@/services/tmdb';
+import { HardcoverService, HardcoverBookSummary } from '@/services/hardcover';
+import { MetronService, MetronBaseIssue, MetronBaseSeries, detectSeriesCategory } from '@/services/metron';
+import { MangaUpdatesService, MangaUpdatesSeriesSummary } from '@/services/mangaUpdates';
+import { RichDescriptionText } from '@/components/RichDescriptionText';
+import { CountryOriginBadge } from '@/components/CountryOriginBadge';
+import { formatAudioDuration, MEDIA_TYPE_META } from '@/utils/mediaHelpers';
 import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { formatDateDisplay } from '@/utils/date';
@@ -35,15 +44,133 @@ interface EntityModalProps {
   visible: boolean;
   entity: EntitySelection | null;
   onClose: () => void;
-  onSelectMedia?: (media: TMDBMediaItem) => void;
+  onSelectMedia?: (media: TMDBMediaItem | DiscoverMediaItem) => void;
   onFilterInDiscover?: (filter: DiscoverFilter) => void;
 }
 
 interface EntityModalContentProps {
   entity: EntitySelection;
   onClose: () => void;
-  onSelectMedia?: (media: TMDBMediaItem) => void;
+  onSelectMedia?: (media: TMDBMediaItem | DiscoverMediaItem) => void;
   onFilterInDiscover?: (filter: DiscoverFilter) => void;
+}
+
+type EntityWorkItem = DiscoverMediaItem & { readingPosition?: number | null };
+
+interface ProviderEntityView {
+  badgeIcon: keyof typeof Ionicons.glyphMap;
+  badgeLabel: string;
+  title: string;
+  subtitle?: string;
+  metaLines: string[];
+  countryCode?: string | null;
+  imageUrl?: string | null;
+  isLogo?: boolean;
+  bio?: string;
+  officialSiteUrl?: string | null;
+  externalUrl?: string | null;
+  worksTitle: string;
+  works: EntityWorkItem[];
+  filterLabel?: string;
+  filterTarget?: DiscoverFilter | null;
+}
+
+function mapHardcoverBookToWork(
+  book: HardcoverBookSummary & { position?: number | null },
+  preferredMediaType?: MediaType,
+  seriesOverride?: { id: number; name: string; booksCount?: number | null }
+): EntityWorkItem {
+  const targetType: MediaType =
+    preferredMediaType === 'audiobook' &&
+    (book.hasAudiobook || (typeof book.audioSeconds === 'number' && book.audioSeconds > 0))
+      ? 'audiobook'
+      : 'book';
+  const durStr =
+    targetType === 'audiobook' && book.audioSeconds
+      ? formatAudioDuration(book.audioSeconds)
+      : book.pages
+      ? `${book.pages} pgs`
+      : '';
+  return {
+    id: book.id,
+    mediaType: targetType,
+    title: book.title,
+    subtitle: [book.authors.join(', '), durStr].filter(Boolean).join(' • ') || undefined,
+    posterPath: book.coverUrl,
+    releaseYear: book.releaseYear ? String(book.releaseYear) : undefined,
+    voteAverage:
+      typeof book.rating === 'number' && book.rating > 0
+        ? Math.min(10, Number((book.rating * 2).toFixed(1)))
+        : undefined,
+    genres: book.genres,
+    authors: book.authors,
+    totalPages: book.pages,
+    totalAudioSeconds: book.audioSeconds,
+    seriesId: seriesOverride?.id ?? book.series?.seriesId ?? null,
+    seriesName: seriesOverride?.name ?? book.series?.seriesName,
+    seriesPosition: book.position ?? book.series?.position ?? null,
+    seriesBooksCount: seriesOverride?.booksCount ?? book.series?.booksCount ?? null,
+    externalUrl: book.slug ? `https://hardcover.app/books/${book.slug}` : undefined,
+    readingPosition: book.position ?? book.series?.position ?? null,
+  };
+}
+
+function mapMetronSeriesToWork(series: MetronBaseSeries, coverUrl?: string | null): EntityWorkItem {
+  return {
+    id: series.id,
+    mediaType: 'comic',
+    title: series.series,
+    subtitle: [series.publisher?.name, series.series_type?.name].filter(Boolean).join(' • ') || undefined,
+    posterPath: coverUrl || null,
+    releaseYear: series.year_began ? String(series.year_began) : undefined,
+    publisher: series.publisher?.name,
+    totalIssues: series.issue_count ?? null,
+    comicVolume: series.volume ?? null,
+    comicCategory: detectSeriesCategory(series.series_type?.name),
+    externalUrl: `https://metron.cloud/series/${series.id}/`,
+  };
+}
+
+function groupMetronIssuesToWorks(issues: MetronBaseIssue[]): EntityWorkItem[] {
+  const bySeries = new Map<number, { issue: MetronBaseIssue; count: number }>();
+  for (const iss of issues) {
+    const sid = iss.series?.id;
+    if (!sid) continue;
+    const prev = bySeries.get(sid);
+    if (prev) {
+      prev.count += 1;
+      if (!prev.issue.image && iss.image) prev.issue = iss;
+    } else {
+      bySeries.set(sid, { issue: iss, count: 1 });
+    }
+  }
+  return Array.from(bySeries.values()).map(({ issue, count }) => ({
+    id: issue.series!.id,
+    mediaType: 'comic',
+    title: issue.series!.name,
+    subtitle: count > 1 ? `${count} issues` : issue.number ? `Issue #${issue.number}` : undefined,
+    posterPath: issue.image || null,
+    releaseYear: issue.series?.year_began ? String(issue.series.year_began) : undefined,
+    comicVolume: issue.series?.volume ?? null,
+    externalUrl: `https://metron.cloud/series/${issue.series!.id}/`,
+  }));
+}
+
+function mapMangaToWork(m: MangaUpdatesSeriesSummary): EntityWorkItem {
+  return {
+    id: m.id,
+    mediaType: 'manga',
+    title: m.title,
+    subtitle: [m.type, m.genres.slice(0, 2).join(', ')].filter(Boolean).join(' • ') || undefined,
+    posterPath: m.coverUrl,
+    releaseYear: m.year || undefined,
+    voteAverage: m.bayesianRating ?? undefined,
+    overview: m.description,
+    genres: m.genres,
+    totalChapters: m.latestChapter,
+    mangaType: m.type,
+    externalUrl: m.url,
+  };
 }
 
 function EntityModalContent({
@@ -52,8 +179,18 @@ function EntityModalContent({
   onSelectMedia,
   onFilterInDiscover,
 }: EntityModalContentProps) {
-  const { apiKey, showActorImages, sizingConfig, dateFormat, triggerHaptic, selectedRegion } = useMedia();
+  const {
+    apiKey,
+    hardcoverApiToken,
+    metronApiToken,
+    showActorImages,
+    sizingConfig,
+    dateFormat,
+    triggerHaptic,
+    selectedRegion,
+  } = useMedia();
   const { colors } = useAppTheme();
+  const provider = entity.provider || 'tmdb';
 
   const textScale = getTextScale(sizingConfig.textSize);
   const headerScale = getHeaderScale(sizingConfig.headerSize);
@@ -95,71 +232,706 @@ function EntityModalContent({
     [onClose, triggerHaptic, translateY]
   );
 
-  const [isLoading, setIsLoading] = useState(Boolean(apiKey));
+  const [isLoading, setIsLoading] = useState(() => {
+    if (provider === 'tmdb') return Boolean(apiKey);
+    if (provider === 'hardcover') return Boolean(hardcoverApiToken);
+    if (provider === 'metron') return Boolean(metronApiToken);
+    return true;
+  });
   const [personData, setPersonData] = useState<PersonFullDetails | null>(null);
   const [companyData, setCompanyData] = useState<CompanyFullDetails | null>(null);
   const [genreData, setGenreData] = useState<GenreFullDetails | null>(null);
   const [providerWorks, setProviderWorks] = useState<TMDBMediaItem[]>([]);
+  const [providerEntity, setProviderEntity] = useState<ProviderEntityView | null>(null);
   const [bioExpanded, setBioExpanded] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
-    if (apiKey) {
+    const controller = new AbortController();
+
+    if (provider === 'tmdb') {
+      const numericId = Number(entity.id);
+      if (apiKey) {
+        if (entity.type === 'person') {
+          TMDBService.getPersonDetails(numericId, apiKey)
+            .then((data) => {
+              if (isMounted) setPersonData(data);
+            })
+            .finally(() => {
+              if (isMounted) setIsLoading(false);
+            });
+        } else if (entity.type === 'company' || entity.type === 'network') {
+          TMDBService.getCompanyDetails(numericId, apiKey)
+            .then((data) => {
+              if (isMounted) setCompanyData(data);
+            })
+            .finally(() => {
+              if (isMounted) setIsLoading(false);
+            });
+        } else if (entity.type === 'genre') {
+          TMDBService.getGenreDetails(numericId, entity.name, apiKey)
+            .then((data) => {
+              if (isMounted) setGenreData(data);
+            })
+            .finally(() => {
+              if (isMounted) setIsLoading(false);
+            });
+        } else if (entity.type === 'provider') {
+          TMDBService.discoverByEntity('provider', numericId, apiKey, 1, selectedRegion)
+            .then((data) => {
+              if (isMounted) setProviderWorks(data || []);
+            })
+            .finally(() => {
+              if (isMounted) setIsLoading(false);
+            });
+        }
+      }
+    } else if (provider === 'hardcover' && hardcoverApiToken) {
+      const targetMediaType = entity.mediaType === 'audiobook' ? 'audiobook' : 'book';
       if (entity.type === 'person') {
-        TMDBService.getPersonDetails(entity.id, apiKey)
+        HardcoverService.getAuthorDetails(Number(entity.id), hardcoverApiToken, controller.signal, entity.name)
           .then((data) => {
-            if (isMounted) setPersonData(data);
+            if (!isMounted || !data) return;
+            const metaLines: string[] = [];
+            if (data.bornDate) {
+              metaLines.push(`Born: ${formatDateDisplay(data.bornDate, dateFormat)}${data.location ? ` • ${data.location}` : ''}`);
+            } else if (data.location) {
+              metaLines.push(`Location: ${data.location}`);
+            }
+            if (data.deathDate) {
+              metaLines.push(`Died: ${formatDateDisplay(data.deathDate, dateFormat)}`);
+            }
+            if (data.booksCount) {
+              metaLines.push(`Cataloged Works: ${data.booksCount}`);
+            }
+            setProviderEntity({
+              badgeIcon: 'person',
+              badgeLabel: entity.role ? entity.role.toUpperCase() : 'AUTHOR / CONTRIBUTOR',
+              title: data.name || entity.name,
+              subtitle: entity.role,
+              metaLines,
+              countryCode: data.countryCode,
+              imageUrl: data.imageUrl || entity.imageUrl || null,
+              bio: data.bio,
+              externalUrl: data.slug ? `https://hardcover.app/authors/${data.slug}` : null,
+              worksTitle: 'Books & Audiobooks',
+              works: data.works.map((w) => mapHardcoverBookToWork(w, targetMediaType)),
+              filterTarget: {
+                provider: 'hardcover',
+                mediaType: targetMediaType,
+                type: 'person',
+                id: data.id,
+                name: data.name,
+              },
+            });
           })
+          .catch(() => {})
           .finally(() => {
             if (isMounted) setIsLoading(false);
           });
-      } else if (entity.type === 'company' || entity.type === 'network') {
-        TMDBService.getCompanyDetails(entity.id, apiKey)
+      } else if (entity.type === 'book_series') {
+        HardcoverService.getSeriesDetails(Number(entity.id), hardcoverApiToken, controller.signal)
           .then((data) => {
-            if (isMounted) setCompanyData(data);
+            if (!isMounted || !data) return;
+            const metaLines: string[] = [];
+            if (data.booksCount) metaLines.push(`${data.booksCount} entries in series`);
+            if (data.isCompleted) metaLines.push('Status: Completed');
+            setProviderEntity({
+              badgeIcon: 'layers',
+              badgeLabel: 'BOOK SERIES',
+              title: data.name || entity.name,
+              subtitle: data.booksCount ? `${data.booksCount} Books in Reading Order` : 'Series Reading Order',
+              metaLines,
+              bio: data.description,
+              externalUrl: data.slug ? `https://hardcover.app/series/${data.slug}` : null,
+              worksTitle: 'Reading Order',
+              works: data.books.map((b) =>
+                mapHardcoverBookToWork(b, targetMediaType, {
+                  id: data.id,
+                  name: data.name,
+                  booksCount: data.booksCount,
+                })
+              ),
+              filterLabel: `View Series in Discover (${data.name})`,
+              filterTarget: {
+                provider: 'hardcover',
+                mediaType: targetMediaType,
+                type: 'book_series',
+                id: data.id,
+                name: data.name,
+              },
+            });
           })
+          .catch(() => {})
+          .finally(() => {
+            if (isMounted) setIsLoading(false);
+          });
+      } else if (entity.type === 'company') {
+        HardcoverService.getPublisherDetails(Number(entity.id), hardcoverApiToken, controller.signal)
+          .then((data) => {
+            if (!isMounted || !data) return;
+            setProviderEntity({
+              badgeIcon: 'business',
+              badgeLabel: 'PUBLISHER',
+              title: data.name || entity.name,
+              metaLines: data.editionsCount ? [`Editions on Hardcover: ${data.editionsCount.toLocaleString()}`] : [],
+              worksTitle: 'Published Titles',
+              works: data.works.map((w) => mapHardcoverBookToWork(w, targetMediaType)),
+              filterTarget: {
+                provider: 'hardcover',
+                mediaType: targetMediaType,
+                type: 'company',
+                id: data.id,
+                name: data.name,
+              },
+            });
+          })
+          .catch(() => {})
           .finally(() => {
             if (isMounted) setIsLoading(false);
           });
       } else if (entity.type === 'genre') {
-        TMDBService.getGenreDetails(entity.id, entity.name, apiKey)
-          .then((data) => {
-            if (isMounted) setGenreData(data);
+        HardcoverService.searchBooksByGenre(entity.name, hardcoverApiToken, 1, controller.signal)
+          .then((res) => {
+            if (!isMounted) return;
+            setProviderEntity({
+              badgeIcon: 'pricetag',
+              badgeLabel: 'GENRE',
+              title: entity.name,
+              subtitle: 'Browse books & audiobooks in this genre',
+              metaLines: [],
+              worksTitle: `Top ${entity.name} Titles`,
+              works: res.items.map((w) => mapHardcoverBookToWork(w, targetMediaType)),
+              filterTarget: {
+                provider: 'hardcover',
+                mediaType: targetMediaType,
+                type: 'genre',
+                id: entity.name,
+                name: entity.name,
+              },
+            });
           })
+          .catch(() => {})
           .finally(() => {
             if (isMounted) setIsLoading(false);
           });
-      } else if (entity.type === 'provider') {
-        TMDBService.discoverByEntity('provider', entity.id, apiKey, 1, selectedRegion)
-          .then((data) => {
-            if (isMounted) setProviderWorks(data || []);
+      }
+    } else if (provider === 'metron' && metronApiToken) {
+      if (entity.type === 'person') {
+        Promise.all([
+          MetronService.getCreatorDetails(Number(entity.id), metronApiToken, controller.signal),
+          MetronService.getCreatorIssues(Number(entity.id), metronApiToken, 1, controller.signal),
+        ])
+          .then(([creator, issuesRes]) => {
+            if (!isMounted) return;
+            const metaLines: string[] = [];
+            if (creator?.birth) metaLines.push(`Born: ${formatDateDisplay(creator.birth, dateFormat)}`);
+            if (creator?.death) metaLines.push(`Died: ${formatDateDisplay(creator.death, dateFormat)}`);
+            if (creator?.alias && creator.alias.length > 0) metaLines.push(`Aliases: ${creator.alias.join(', ')}`);
+            setProviderEntity({
+              badgeIcon: 'brush',
+              badgeLabel: 'COMIC CREATOR',
+              title: creator?.name || entity.name,
+              subtitle: entity.role,
+              metaLines,
+              imageUrl: creator?.image || null,
+              bio: creator?.desc,
+              externalUrl: creator?.resource_url || null,
+              worksTitle: 'Comic Credits (Series)',
+              works: groupMetronIssuesToWorks(issuesRes?.results || []),
+              filterTarget: {
+                provider: 'metron',
+                mediaType: 'comic',
+                type: 'person',
+                id: Number(entity.id),
+                name: creator?.name || entity.name,
+              },
+            });
           })
+          .catch(() => {})
+          .finally(() => {
+            if (isMounted) setIsLoading(false);
+          });
+      } else if (entity.type === 'character') {
+        Promise.all([
+          MetronService.getCharacterDetails(Number(entity.id), metronApiToken, controller.signal),
+          MetronService.getCharacterIssues(Number(entity.id), metronApiToken, 1, controller.signal),
+        ])
+          .then(([char, issuesRes]) => {
+            if (!isMounted) return;
+            const metaLines: string[] = [];
+            if (char?.alias && char.alias.length > 0) metaLines.push(`Aliases: ${char.alias.slice(0, 5).join(', ')}`);
+            if (char?.universes && char.universes.length > 0) {
+              metaLines.push(`Universes: ${char.universes.map((u) => u.name).join(', ')}`);
+            }
+            if (char?.teams && char.teams.length > 0) {
+              metaLines.push(`Teams: ${char.teams.slice(0, 5).map((t) => t.name).join(', ')}`);
+            }
+            setProviderEntity({
+              badgeIcon: 'person-circle',
+              badgeLabel: 'COMIC CHARACTER',
+              title: char?.name || entity.name,
+              metaLines,
+              imageUrl: char?.image || null,
+              bio: char?.desc,
+              externalUrl: char?.resource_url || null,
+              worksTitle: 'Featured Comic Series',
+              works: groupMetronIssuesToWorks(issuesRes?.results || []),
+              filterTarget: {
+                provider: 'metron',
+                mediaType: 'comic',
+                type: 'character',
+                id: Number(entity.id),
+                name: char?.name || entity.name,
+              },
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (isMounted) setIsLoading(false);
+          });
+      } else if (entity.type === 'company') {
+        Promise.all([
+          MetronService.getPublisherDetails(Number(entity.id), metronApiToken, controller.signal),
+          MetronService.getSeriesByPublisher(Number(entity.id), metronApiToken, 1, controller.signal),
+        ])
+          .then(([pub, seriesRes]) => {
+            if (!isMounted) return;
+            const metaLines: string[] = [];
+            if (pub?.founded) metaLines.push(`Founded: ${pub.founded}`);
+            setProviderEntity({
+              badgeIcon: 'business',
+              badgeLabel: 'COMIC PUBLISHER',
+              title: pub?.name || entity.name,
+              metaLines,
+              countryCode: pub?.country || null,
+              imageUrl: pub?.image || null,
+              isLogo: true,
+              bio: pub?.desc,
+              externalUrl: pub?.resource_url || null,
+              worksTitle: 'Comic Series',
+              works: (seriesRes?.results || []).map((s) => mapMetronSeriesToWork(s)),
+              filterTarget: {
+                provider: 'metron',
+                mediaType: 'comic',
+                type: 'company',
+                id: Number(entity.id),
+                name: pub?.name || entity.name,
+              },
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (isMounted) setIsLoading(false);
+          });
+      } else if (entity.type === 'arc') {
+        Promise.all([
+          MetronService.getArcDetails(Number(entity.id), metronApiToken, controller.signal),
+          MetronService.getArcIssues(Number(entity.id), metronApiToken, 1, controller.signal),
+        ])
+          .then(([arc, issuesRes]) => {
+            if (!isMounted) return;
+            setProviderEntity({
+              badgeIcon: 'git-branch',
+              badgeLabel: 'STORY ARC',
+              title: arc?.name || entity.name,
+              metaLines: issuesRes?.count ? [`${issuesRes.count} issues in arc`] : [],
+              imageUrl: arc?.image || null,
+              bio: arc?.desc,
+              externalUrl: arc?.resource_url || null,
+              worksTitle: 'Series in This Arc',
+              works: groupMetronIssuesToWorks(issuesRes?.results || []),
+              filterTarget: {
+                provider: 'metron',
+                mediaType: 'comic',
+                type: 'arc',
+                id: Number(entity.id),
+                name: arc?.name || entity.name,
+              },
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (isMounted) setIsLoading(false);
+          });
+      } else if (entity.type === 'genre') {
+        MetronService.getSeriesByGenre(entity.name, metronApiToken, 1, controller.signal)
+          .then((seriesRes) => {
+            if (!isMounted) return;
+            setProviderEntity({
+              badgeIcon: 'pricetag',
+              badgeLabel: 'COMIC GENRE',
+              title: entity.name,
+              subtitle: 'Browse comic series in this genre',
+              metaLines: [],
+              worksTitle: `${entity.name} Comic Series`,
+              works: (seriesRes?.results || []).map((s) => mapMetronSeriesToWork(s)),
+              filterTarget: {
+                provider: 'metron',
+                mediaType: 'comic',
+                type: 'genre',
+                id: entity.id,
+                name: entity.name,
+              },
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (isMounted) setIsLoading(false);
+          });
+      }
+    } else if (provider === 'mangaupdates') {
+      if (entity.type === 'person') {
+        MangaUpdatesService.getAuthorDetails(Number(entity.id), controller.signal)
+          .then((data) => {
+            if (!isMounted || !data) return;
+            const metaLines: string[] = [];
+            if (data.birthday) metaLines.push(`Born: ${data.birthday}`);
+            if (data.birthplace) metaLines.push(`Birthplace: ${data.birthplace}`);
+            if (data.status) metaLines.push(`Status: ${data.status}`);
+            if (data.totalSeries) metaLines.push(`Total Series: ${data.totalSeries}`);
+            setProviderEntity({
+              badgeIcon: 'person',
+              badgeLabel: entity.role ? entity.role.toUpperCase() : 'MANGA AUTHOR',
+              title: data.name || entity.name,
+              subtitle: data.actualName || entity.role,
+              metaLines,
+              imageUrl: data.imageUrl || entity.imageUrl || null,
+              bio: data.bio,
+              externalUrl: data.url || null,
+              worksTitle: 'Bibliography',
+              works: data.works.map(mapMangaToWork),
+              filterTarget: {
+                provider: 'mangaupdates',
+                mediaType: 'manga',
+                type: 'person',
+                id: data.id,
+                name: data.name,
+              },
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (isMounted) setIsLoading(false);
+          });
+      } else if (entity.type === 'company') {
+        MangaUpdatesService.getPublisherDetails(Number(entity.id), controller.signal)
+          .then((data) => {
+            if (!isMounted || !data) return;
+            const metaLines: string[] = [];
+            if (data.type) metaLines.push(`Type: ${data.type}`);
+            if (data.totalSeries) metaLines.push(`Cataloged Series: ${data.totalSeries.toLocaleString()}`);
+            setProviderEntity({
+              badgeIcon: 'business',
+              badgeLabel: 'MANGA PUBLISHER',
+              title: data.name || entity.name,
+              subtitle: data.type ? `${data.type} Publisher` : undefined,
+              metaLines,
+              bio: data.info,
+              officialSiteUrl: data.site || null,
+              externalUrl: data.url || null,
+              worksTitle: 'Published Manga',
+              works: data.works.map(mapMangaToWork),
+              filterTarget: {
+                provider: 'mangaupdates',
+                mediaType: 'manga',
+                type: 'company',
+                id: data.id,
+                name: data.name,
+              },
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (isMounted) setIsLoading(false);
+          });
+      } else if (entity.type === 'genre') {
+        MangaUpdatesService.searchByGenre(entity.name, { page: 1, perPage: 25, signal: controller.signal })
+          .then((res) => {
+            if (!isMounted) return;
+            setProviderEntity({
+              badgeIcon: 'pricetag',
+              badgeLabel: 'MANGA GENRE',
+              title: entity.name,
+              subtitle: 'Browse manga, manhwa & manhua in this genre',
+              metaLines: [],
+              worksTitle: `Top ${entity.name} Series`,
+              works: res.items.map(mapMangaToWork),
+              filterTarget: {
+                provider: 'mangaupdates',
+                mediaType: 'manga',
+                type: 'genre',
+                id: entity.name,
+                name: entity.name,
+              },
+            });
+          })
+          .catch(() => {})
           .finally(() => {
             if (isMounted) setIsLoading(false);
           });
       }
     }
+
     return () => {
       isMounted = false;
+      controller.abort();
     };
-  }, [entity, apiKey, selectedRegion]);
+  }, [entity, provider, apiKey, hardcoverApiToken, metronApiToken, selectedRegion, dateFormat]);
 
   // Sizing styles derived from sizingConfig
   const bioFontSize = 12.5 * textScale;
 
   const handleApplyFilter = () => {
     if (onFilterInDiscover) {
-      onFilterInDiscover({
-        type: entity.type,
-        id: entity.id,
-        name: entity.name,
-      });
+      if (provider !== 'tmdb' && providerEntity?.filterTarget) {
+        onFilterInDiscover(providerEntity.filterTarget);
+      } else {
+        onFilterInDiscover({
+          provider: entity.provider || 'tmdb',
+          mediaType: entity.mediaType,
+          type: entity.type,
+          id: entity.id,
+          name: entity.name,
+        });
+      }
       onClose();
     }
   };
 
   const knownWorks =
     personData?.knownWorks || companyData?.knownWorks || genreData?.knownWorks || providerWorks || [];
+
+  const renderNonTmdbContent = () => {
+    if (!providerEntity) {
+      return (
+        <View style={styles.loadingContainer}>
+          <Ionicons name="alert-circle-outline" size={32} color={colors.textMuted} />
+          <Text style={[styles.loadingText, { color: colors.textSecondary, fontSize: 13 * textScale }]}>
+            Unable to load details for {entity.name}.
+          </Text>
+        </View>
+      );
+    }
+
+    const showPortrait = Boolean(showActorImages && providerEntity.imageUrl);
+    return (
+      <>
+        <View style={styles.profileBanner}>
+          {showPortrait ? (
+            providerEntity.isLogo ? (
+              <View style={[styles.companyLogoWrapper, { backgroundColor: colors.inputBg }]}>
+                <Image source={{ uri: providerEntity.imageUrl! }} style={styles.companyLogo} contentFit="contain" />
+              </View>
+            ) : (
+              <Image source={{ uri: providerEntity.imageUrl! }} style={styles.personPortrait} contentFit="cover" />
+            )
+          ) : (
+            <View style={[styles.personPortrait, styles.portraitFallback, { backgroundColor: colors.cardBorder }]}>
+              <Ionicons name={providerEntity.badgeIcon} size={30} color={colors.textSecondary} />
+            </View>
+          )}
+
+          <View style={styles.profileDetails}>
+            <Text style={[styles.entityName, { color: colors.text, fontSize: 18 * headerScale }]} selectable={true}>
+              {providerEntity.title}
+            </Text>
+            {providerEntity.subtitle ? (
+              <Text style={[styles.roleSub, { color: colors.primary, fontSize: 12 * textScale }]} selectable={true}>
+                {providerEntity.subtitle}
+              </Text>
+            ) : null}
+            {providerEntity.countryCode ? (
+              <View style={{ marginTop: 4, alignSelf: 'flex-start' }}>
+                <CountryOriginBadge countryCode={providerEntity.countryCode} size="medium" showName={true} />
+              </View>
+            ) : null}
+            {providerEntity.metaLines.map((line, idx) => (
+              <Text key={`ml-${idx}`} style={[styles.metaInfoText, { color: colors.textMuted, fontSize: 11 * textScale }]} selectable={true}>
+                {line}
+              </Text>
+            ))}
+            {(providerEntity.officialSiteUrl || providerEntity.externalUrl) ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>
+                {providerEntity.officialSiteUrl ? (
+                  <Pressable onPress={() => void Linking.openURL(providerEntity.officialSiteUrl!)}>
+                    <Text style={{ color: colors.primary, fontSize: 11 * textScale, fontWeight: '700', textDecorationLine: 'underline' }}>
+                      Official Website
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {providerEntity.externalUrl ? (
+                  <Pressable onPress={() => void Linking.openURL(providerEntity.externalUrl!)}>
+                    <Text style={{ color: colors.primary, fontSize: 11 * textScale, fontWeight: '700', textDecorationLine: 'underline' }}>
+                      Source Page
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        </View>
+
+        {providerEntity.bio ? (
+          <View style={[styles.bioCard, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
+            <Text style={[styles.bioTitle, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+              {entity.type === 'person' || entity.type === 'character' ? 'Biography' : 'About'}
+            </Text>
+            <RichDescriptionText
+              text={providerEntity.bio}
+              expanded={bioExpanded}
+              style={[styles.bioText, { fontSize: bioFontSize, color: colors.text }]}
+              linkColor={colors.primary}
+              numberOfLinesWhenCollapsed={4}
+            />
+            {providerEntity.bio.length > 140 ? (
+              <Pressable style={styles.expandBioBtn} onPress={() => setBioExpanded(!bioExpanded)}>
+                <Text style={[styles.expandBioText, { color: colors.primary, fontSize: 11 * textScale }]}>
+                  {bioExpanded ? 'Show less' : 'Read more...'}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
+        {providerEntity.filterTarget ? (
+          <Pressable
+            style={({ pressed }) => [
+              styles.filterActionBtn,
+              {
+                backgroundColor: colors.primary,
+                paddingVertical: 12 * buttonScale,
+                paddingHorizontal: 16 * buttonScale,
+              },
+              pressed && styles.btnPressed,
+            ]}
+            onPress={handleApplyFilter}>
+            <Ionicons name="search" size={16 * textScale} color="#ffffff" />
+            <Text style={[styles.filterActionBtnText, { fontSize: 13 * textScale }]}>
+              {providerEntity.filterLabel || `Search & Filter in Discover (${providerEntity.title})`}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {providerEntity.works.length > 0 ? (
+          <View style={styles.knownWorksSection}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.sectionTitle, { color: colors.text, fontSize: 13 * headerScale }]}>
+                {providerEntity.worksTitle}
+              </Text>
+              <Text style={[styles.countText, { color: colors.textSecondary, fontSize: 11 * textScale }]}>
+                {providerEntity.works.length} titles
+              </Text>
+            </View>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.worksCarousel}>
+              {providerEntity.works.map((work) => {
+                const cardW = 90 * posterScale;
+                const cardH = 130 * posterScale;
+                const typeIcon = MEDIA_TYPE_META[work.mediaType]?.iconName || 'book-outline';
+                return (
+                  <Pressable
+                    key={`pwork-${work.mediaType}-${work.id}`}
+                    style={[styles.workCard, { width: cardW }]}
+                    onPress={() => {
+                      if (onSelectMedia) {
+                        onSelectMedia(work);
+                        onClose();
+                      }
+                    }}>
+                    <View
+                      style={[
+                        styles.workPosterWrapper,
+                        {
+                          width: cardW,
+                          height: cardH,
+                          backgroundColor: colors.inputBg,
+                          borderColor: colors.cardBorder,
+                        },
+                      ]}>
+                      {work.posterPath ? (
+                        <Image source={{ uri: work.posterPath }} style={styles.workPoster} contentFit="cover" />
+                      ) : (
+                        <View style={[styles.workPoster, styles.posterFallback]}>
+                          <Ionicons name={typeIcon} size={20 * textScale} color={colors.textSecondary} />
+                        </View>
+                      )}
+                      {typeof work.readingPosition === 'number' && work.readingPosition > 0 ? (
+                        <View style={[styles.ratingBadge, { top: 4, bottom: undefined, backgroundColor: colors.primary }]}>
+                          <Text style={[styles.ratingBadgeText, { fontSize: 9 * textScale }]}>
+                            #{work.readingPosition}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {work.voteAverage ? (
+                        <View style={styles.ratingBadge}>
+                          <Ionicons name="star" size={9 * textScale} color="#f59e0b" />
+                          <Text style={[styles.ratingBadgeText, { fontSize: 9 * textScale }]}>
+                            {work.voteAverage.toFixed(1)}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={[styles.workTitle, { color: colors.text, fontSize: 11 * textScale }]} numberOfLines={2}>
+                      {work.title}
+                    </Text>
+                    {work.releaseYear ? (
+                      <Text style={[styles.workYear, { color: colors.textSecondary, fontSize: 10 * textScale }]}>
+                        {work.releaseYear}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+      </>
+    );
+  };
+
+  const badgeIconName: keyof typeof Ionicons.glyphMap =
+    provider !== 'tmdb' && providerEntity
+      ? providerEntity.badgeIcon
+      : entity.type === 'person'
+      ? 'person'
+      : entity.type === 'genre'
+      ? 'pricetag'
+      : entity.type === 'provider'
+      ? 'tv'
+      : entity.type === 'book_series'
+      ? 'layers'
+      : entity.type === 'character'
+      ? 'person-circle'
+      : entity.type === 'arc'
+      ? 'git-branch'
+      : 'business';
+
+  const badgeLabelText =
+    provider !== 'tmdb' && providerEntity
+      ? providerEntity.badgeLabel
+      : entity.type === 'person'
+      ? 'PEOPLE / CAST'
+      : entity.type === 'genre'
+      ? 'GENRE'
+      : entity.type === 'provider'
+      ? 'STREAMING SERVICE'
+      : entity.type === 'book_series'
+      ? 'BOOK SERIES'
+      : entity.type === 'character'
+      ? 'CHARACTER'
+      : entity.type === 'arc'
+      ? 'STORY ARC'
+      : 'PRODUCTION / STUDIO';
+
+  const loadingSourceName =
+    provider === 'hardcover'
+      ? 'Hardcover'
+      : provider === 'metron'
+      ? 'Metron'
+      : provider === 'mangaupdates'
+      ? 'MangaUpdates'
+      : 'TMDB';
 
   return (
     <View style={styles.overlay}>
@@ -186,26 +958,12 @@ function EntityModalContent({
           <View style={styles.headerRow}>
             <View style={[styles.entityTypeBadge, { backgroundColor: colors.primaryBg }]}>
               <Ionicons
-                name={
-                  entity.type === 'person'
-                    ? 'person'
-                    : entity.type === 'genre'
-                    ? 'pricetag'
-                    : entity.type === 'provider'
-                    ? 'tv'
-                    : 'business'
-                }
+                name={badgeIconName}
                 size={12 * textScale}
                 color={colors.primary}
               />
               <Text style={[styles.entityTypeBadgeText, { color: colors.primary, fontSize: 10 * textScale }]}>
-                {entity.type === 'person'
-                  ? 'PEOPLE / CAST'
-                  : entity.type === 'genre'
-                  ? 'GENRE'
-                  : entity.type === 'provider'
-                  ? 'STREAMING SERVICE'
-                  : 'PRODUCTION / STUDIO'}
+                {badgeLabelText}
               </Text>
             </View>
 
@@ -217,8 +975,12 @@ function EntityModalContent({
           {isLoading ? (
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="large" color={colors.primary} />
-              <Text style={[styles.loadingText, { color: colors.textSecondary, fontSize: 13 * textScale }]}>Fetching details from TMDB...</Text>
+              <Text style={[styles.loadingText, { color: colors.textSecondary, fontSize: 13 * textScale }]}>
+                Fetching details from {loadingSourceName}...
+              </Text>
             </View>
+          ) : provider !== 'tmdb' ? (
+            renderNonTmdbContent()
           ) : (
             <>
               {/* Person Profile Banner */}
@@ -496,7 +1258,7 @@ export function EntityModal({
       transparent
       onRequestClose={onClose}>
       <EntityModalContent
-        key={`${entity.type}-${entity.id}`}
+        key={`${entity.provider || 'tmdb'}-${entity.type}-${entity.id}`}
         entity={entity}
         onClose={onClose}
         onSelectMedia={onSelectMedia}

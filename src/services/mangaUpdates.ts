@@ -13,9 +13,44 @@ export const MANGAUPDATES_CACHE_TTL = {
   SEARCH: 30 * 60 * 1000,
   ONGOING_SERIES: 1 * DAY_MS,
   COMPLETED_SERIES: 30 * DAY_MS,
+  ENTITY_PROFILE: 30 * DAY_MS,
+  ENTITY_SERIES: 1 * DAY_MS,
 } as const;
 
 export type MangaUpdatesPriorityLane = 'interactive' | 'background';
+
+export interface MangaUpdatesAuthorRef {
+  id: number | null;
+  name: string;
+  type: string;
+  imageUrl?: string | null;
+}
+
+export interface MangaUpdatesPublisherRef {
+  id: number | null;
+  name: string;
+  type: string;
+  notes?: string;
+  url?: string;
+}
+
+export interface MangaUpdatesPublicationRef {
+  name: string;
+  publisherName?: string;
+  publisherId?: number | null;
+}
+
+export interface MangaUpdatesOfficialLink {
+  group: string;
+  label: string;
+  url: string;
+}
+
+export interface MangaUpdatesRelatedSeriesRef {
+  id: number;
+  title: string;
+  relationType?: string;
+}
 
 export interface MangaUpdatesTestResult {
   valid: boolean;
@@ -39,12 +74,43 @@ export interface MangaUpdatesSeriesSummary {
 export interface MangaUpdatesSeriesDetail extends MangaUpdatesSeriesSummary {
   status: string;
   volumesCount: number | null;
-  authors: { name: string; type: string }[];
-  publishers: { name: string; type: string }[];
+  authors: MangaUpdatesAuthorRef[];
+  publishers: MangaUpdatesPublisherRef[];
+  publications: MangaUpdatesPublicationRef[];
+  relatedSeries: MangaUpdatesRelatedSeriesRef[];
+  originCountry: string | null;
+  cleanDescription: string;
+  officialLinks: MangaUpdatesOfficialLink[];
   categories: string[];
   associatedTitles: string[];
   licensed: boolean;
   lastUpdated: string | null;
+}
+
+export interface MangaUpdatesAuthorDetail {
+  id: number;
+  name: string;
+  actualName?: string;
+  imageUrl?: string | null;
+  birthday?: string | null;
+  birthplace?: string | null;
+  status?: string | null;
+  genres?: string[];
+  totalSeries?: number;
+  bio?: string;
+  url?: string;
+  works: MangaUpdatesSeriesSummary[];
+}
+
+export interface MangaUpdatesPublisherDetail {
+  id: number;
+  name: string;
+  type?: string;
+  info?: string;
+  site?: string | null;
+  totalSeries?: number;
+  url?: string;
+  works: MangaUpdatesSeriesSummary[];
 }
 
 export interface MangaUpdatesSearchResult {
@@ -73,6 +139,149 @@ export function parseVolumesCountFromStatus(status?: string | null): number | nu
   if (!match) return null;
   const parsed = Number.parseInt(match[1], 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+const MANGA_TYPE_ORIGIN_MAP: Record<string, string> = {
+  manga: 'JP',
+  manhwa: 'KR',
+  manhua: 'CN',
+  filipino: 'PH',
+  indonesian: 'ID',
+  thai: 'TH',
+  vietnamese: 'VN',
+  malaysian: 'MY',
+  french: 'FR',
+  spanish: 'ES',
+  german: 'DE',
+  italian: 'IT',
+  nordic: 'SE',
+  oel: 'US',
+};
+
+/**
+ * Derive ISO 3166-1 alpha-2 origin country from MangaUpdates `type` field when unambiguous.
+ */
+export function getMangaOriginCountry(type?: string | null): string | null {
+  const clean = (type || '').trim().toLowerCase();
+  return MANGA_TYPE_ORIGIN_MAP[clean] || null;
+}
+
+/**
+ * Extract structured `**Official Japanese:**` / `**Official Translations:**` link blocks
+ * out of MangaUpdates descriptions so they render cleanly in "Where to Read" without bloating the synopsis.
+ */
+export function parseMangaDescriptionLinks(rawDescription: string): {
+  cleanDescription: string;
+  officialLinks: MangaUpdatesOfficialLink[];
+} {
+  if (!rawDescription || !rawDescription.trim()) {
+    return { cleanDescription: rawDescription || '', officialLinks: [] };
+  }
+
+  const lines = rawDescription.replace(/\r\n/g, '\n').split('\n');
+  const keptLines: string[] = [];
+  const officialLinks: MangaUpdatesOfficialLink[] = [];
+  const seenUrls = new Set<string>();
+
+  let currentGroup: string | null = null;
+  let pendingBlankLines: string[] = [];
+
+  const extractLinksFromLine = (line: string, group: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    // Detect context like "Read for FREE on Manga Plus ([English](url), [French](url))"
+    const parenRegex = /([A-Za-z0-9][A-Za-z0-9 +&'/-]{1,30})\s*\(([^)]*\[[^\]]+\]\([^)]+\)[^)]*)\)/g;
+    const matchedRanges: { start: number; end: number }[] = [];
+    let pMatch: RegExpExecArray | null;
+    while ((pMatch = parenRegex.exec(trimmed)) !== null) {
+      let platformCtx = pMatch[1].trim();
+      platformCtx = platformCtx.replace(/^Read\s+(?:for\s+FREE\s+)?on\s+/i, '').trim();
+      const inner = pMatch[2];
+      const innerLinkRegex = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+      let lMatch: RegExpExecArray | null;
+      while ((lMatch = innerLinkRegex.exec(inner)) !== null) {
+        const url = lMatch[2].trim();
+        if (!seenUrls.has(url)) {
+          seenUrls.add(url);
+          const lbl = lMatch[1].trim();
+          officialLinks.push({
+            group,
+            label: platformCtx ? `${platformCtx} (${lbl})` : lbl,
+            url,
+          });
+        }
+      }
+      matchedRanges.push({ start: pMatch.index, end: pMatch.index + pMatch[0].length });
+    }
+
+    // Extract any standalone [Label](https://...) outside paren blocks
+    const linkRegex = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = linkRegex.exec(trimmed)) !== null) {
+      const idx = match.index;
+      const inRange = matchedRanges.some((r) => idx >= r.start && idx <= r.end);
+      if (inRange) continue;
+      const url = match[2].trim();
+      if (!seenUrls.has(url)) {
+        seenUrls.add(url);
+        officialLinks.push({
+          group,
+          label: match[1].trim(),
+          url,
+        });
+      }
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    const headerMatch = trimmed.match(/^\*\*(Official\s+[^*:]+):?\*\*\s*(.*)$/i);
+    if (headerMatch) {
+      currentGroup = headerMatch[1].trim();
+      pendingBlankLines = [];
+      if (headerMatch[2]) {
+        extractLinksFromLine(headerMatch[2], currentGroup);
+      }
+      continue;
+    }
+
+    if (currentGroup) {
+      if (!trimmed) {
+        pendingBlankLines.push(line);
+        continue;
+      }
+
+      const hasMarkdownLink = /\[[^\]]+\]\(https?:\/\/[^)]+\)/i.test(trimmed);
+      const isNoteOrHeading =
+        /^(?:Note:|Notes:|Awards?:|Winner|\*\*[^*]+:\*\*)/i.test(trimmed) ||
+        (!hasMarkdownLink && trimmed.length > 40);
+
+      if (hasMarkdownLink && !isNoteOrHeading) {
+        pendingBlankLines = [];
+        extractLinksFromLine(trimmed, currentGroup);
+        continue;
+      }
+
+      // End of official links section
+      currentGroup = null;
+      if (pendingBlankLines.length > 0 && keptLines.length > 0) {
+        keptLines.push(...pendingBlankLines);
+      }
+      pendingBlankLines = [];
+    }
+
+    keptLines.push(line);
+  }
+
+  const cleanDescription = keptLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return { cleanDescription, officialLinks };
 }
 
 // ============================================================================
@@ -443,12 +652,19 @@ function normalizeSeriesRecord(raw: Record<string, unknown>): MangaUpdatesSeries
   const id = Number(raw.series_id ?? raw.id);
   if (!Number.isFinite(id) || id <= 0) return null;
 
+  const yearStr =
+    typeof raw.year === 'string' && raw.year.trim()
+      ? raw.year.trim()
+      : typeof raw.year === 'number' && Number.isFinite(raw.year)
+      ? String(raw.year)
+      : null;
+
   return {
     id,
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : 'Untitled Series',
     url: typeof raw.url === 'string' && raw.url ? raw.url : `https://www.mangaupdates.com/series.html?id=${id}`,
     type: typeof raw.type === 'string' && raw.type ? raw.type : 'Manga',
-    year: typeof raw.year === 'string' && raw.year.trim() ? raw.year.trim() : null,
+    year: yearStr,
     description: typeof raw.description === 'string' ? raw.description : '',
     genres: normalizeGenres(raw.genres),
     coverUrl: extractCoverUrl(raw.image),
@@ -470,31 +686,80 @@ function normalizeSeriesDetail(raw: Record<string, unknown>): MangaUpdatesSeries
 
   const statusText = typeof raw.status === 'string' ? raw.status.trim() : '';
 
-  const authors = Array.isArray(raw.authors)
+  const authors: MangaUpdatesAuthorRef[] = Array.isArray(raw.authors)
     ? raw.authors
         .map((a) => {
-          const obj = a as { name?: string; type?: string };
+          const obj = a as { author_id?: number; id?: number; name?: string; type?: string };
           if (typeof obj?.name !== 'string' || !obj.name.trim()) return null;
+          const rawId = Number(obj.author_id ?? obj.id);
           return {
+            id: Number.isFinite(rawId) && rawId > 0 ? rawId : null,
             name: obj.name.trim(),
             type: typeof obj.type === 'string' ? obj.type.trim() : 'Author',
           };
         })
-        .filter((x): x is { name: string; type: string } => Boolean(x))
+        .filter((x): x is MangaUpdatesAuthorRef => Boolean(x))
     : [];
 
-  const publishers = Array.isArray(raw.publishers)
+  const publishers: MangaUpdatesPublisherRef[] = Array.isArray(raw.publishers)
     ? raw.publishers
-        .map((p) => {
-          const obj = p as { publisher_name?: string; name?: string; type?: string };
+        .map((p): MangaUpdatesPublisherRef | null => {
+          const obj = p as {
+            publisher_id?: number;
+            id?: number;
+            publisher_name?: string;
+            name?: string;
+            type?: string;
+            notes?: string;
+            url?: string;
+          };
           const pubName = obj?.publisher_name || obj?.name;
           if (typeof pubName !== 'string' || !pubName.trim()) return null;
+          const rawId = Number(obj.publisher_id ?? obj.id);
           return {
+            id: Number.isFinite(rawId) && rawId > 0 ? rawId : null,
             name: pubName.trim(),
             type: typeof obj.type === 'string' ? obj.type.trim() : 'Publisher',
+            notes: typeof obj.notes === 'string' && obj.notes.trim() ? obj.notes.trim() : undefined,
+            url: typeof obj.url === 'string' && obj.url.trim() ? obj.url.trim() : undefined,
           };
         })
-        .filter((x): x is { name: string; type: string } => Boolean(x))
+        .filter((x): x is MangaUpdatesPublisherRef => Boolean(x))
+    : [];
+
+  const rawPubs = Array.isArray(raw.publications)
+    ? raw.publications
+    : raw.publications && typeof raw.publications === 'object'
+    ? [raw.publications]
+    : [];
+  const publications: MangaUpdatesPublicationRef[] = rawPubs
+    .map((pub): MangaUpdatesPublicationRef | null => {
+      const obj = pub as { publication_name?: string; name?: string; publisher_name?: string; publisher_id?: number };
+      const pubName = (obj?.publication_name || obj?.name || '').trim();
+      if (!pubName) return null;
+      const pubId = Number(obj?.publisher_id);
+      return {
+        name: pubName,
+        publisherName: typeof obj?.publisher_name === 'string' ? obj.publisher_name.trim() : undefined,
+        publisherId: Number.isFinite(pubId) && pubId > 0 ? pubId : null,
+      };
+    })
+    .filter((x): x is MangaUpdatesPublicationRef => Boolean(x));
+
+  const relatedSeries: MangaUpdatesRelatedSeriesRef[] = Array.isArray(raw.related_series)
+    ? raw.related_series
+        .map((rel): MangaUpdatesRelatedSeriesRef | null => {
+          const obj = rel as { related_series_id?: number; series_id?: number; related_series_name?: string; title?: string; relation_type?: string };
+          const relId = Number(obj?.related_series_id ?? obj?.series_id);
+          const relTitle = (obj?.related_series_name || obj?.title || '').trim();
+          if (!Number.isFinite(relId) || relId <= 0 || !relTitle) return null;
+          return {
+            id: relId,
+            title: relTitle,
+            relationType: typeof obj?.relation_type === 'string' ? obj.relation_type.trim() : undefined,
+          };
+        })
+        .filter((x): x is MangaUpdatesRelatedSeriesRef => Boolean(x))
     : [];
 
   const categories = Array.isArray(raw.categories)
@@ -523,12 +788,19 @@ function normalizeSeriesDetail(raw: Record<string, unknown>): MangaUpdatesSeries
       ? (raw.last_updated as { as_rfc3339?: string })
       : null;
 
+  const { cleanDescription, officialLinks } = parseMangaDescriptionLinks(base.description);
+
   return {
     ...base,
     status: statusText,
     volumesCount: parseVolumesCountFromStatus(statusText),
     authors,
     publishers,
+    publications,
+    relatedSeries,
+    originCountry: getMangaOriginCountry(base.type),
+    cleanDescription,
+    officialLinks,
     categories,
     associatedTitles,
     licensed: Boolean(raw.licensed),
@@ -675,7 +947,7 @@ export const MangaUpdatesService = {
   ): Promise<MangaUpdatesSeriesDetail | null> {
     if (!Number.isFinite(seriesId) || seriesId <= 0) return null;
 
-    const cacheKey = `mu_series_${seriesId}`;
+    const cacheKey = `mu_series_v2_${seriesId}`;
     if (!options?.forceRefresh) {
       const cached = await readCacheEnvelope<MangaUpdatesSeriesDetail>(cacheKey);
       if (cached) {
@@ -704,5 +976,292 @@ export const MangaUpdatesService = {
       : MANGAUPDATES_CACHE_TTL.ONGOING_SERIES;
     await writeCacheEnvelope(cacheKey, detail, ttl);
     return detail;
+  },
+
+  /**
+   * Fetch lightweight MangaUpdates author profile (portrait, bio, native name, birthday).
+   */
+  async getAuthorProfile(
+    authorId: number,
+    signal?: AbortSignal
+  ): Promise<Omit<MangaUpdatesAuthorDetail, 'works'> | null> {
+    if (!Number.isFinite(authorId) || authorId <= 0) return null;
+
+    const cacheKey = `mu_author_profile_${authorId}`;
+    const cached = await readCacheEnvelope<Omit<MangaUpdatesAuthorDetail, 'works'>>(cacheKey);
+    if (cached) {
+      return cached.data;
+    }
+
+    const res = await scheduler.request<Record<string, unknown>>({
+      cacheKey,
+      endpoint: `/authors/${authorId}`,
+      method: 'GET',
+      lane: 'interactive',
+      signal,
+    });
+
+    if (res.status === 404) return null;
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`MangaUpdates author lookup failed (HTTP ${res.status}).`);
+    }
+
+    const raw = res.data;
+    const bday =
+      raw.birthday && typeof raw.birthday === 'object'
+        ? (raw.birthday as { as_string?: string | null }).as_string || null
+        : null;
+    const stats =
+      raw.stats && typeof raw.stats === 'object'
+        ? (raw.stats as { total_series?: number }).total_series
+        : undefined;
+
+    const profile: Omit<MangaUpdatesAuthorDetail, 'works'> = {
+      id: Number(raw.id) || authorId,
+      name: typeof raw.name === 'string' && raw.name ? raw.name : 'Unknown Author',
+      actualName: typeof raw.actualname === 'string' && raw.actualname ? raw.actualname : undefined,
+      imageUrl: extractCoverUrl(raw.image),
+      birthday: bday,
+      birthplace: typeof raw.birthplace === 'string' && raw.birthplace ? raw.birthplace : null,
+      status: typeof raw.status === 'string' && raw.status ? raw.status : null,
+      genres: normalizeGenres(raw.genres),
+      totalSeries: typeof stats === 'number' ? stats : undefined,
+      bio: typeof raw.comments === 'string' ? raw.comments : undefined,
+      url: typeof raw.url === 'string' ? raw.url : undefined,
+    };
+
+    await writeCacheEnvelope(cacheKey, profile, MANGAUPDATES_CACHE_TTL.ENTITY_PROFILE);
+    return profile;
+  },
+
+  /**
+   * Fetch full author profile + bibliography for EntityModal & Discover.
+   */
+  async getAuthorDetails(
+    authorId: number,
+    signal?: AbortSignal
+  ): Promise<MangaUpdatesAuthorDetail | null> {
+    if (!Number.isFinite(authorId) || authorId <= 0) return null;
+
+    const cacheKey = `mu_author_full_${authorId}`;
+    const cached = await readCacheEnvelope<MangaUpdatesAuthorDetail>(cacheKey);
+    if (cached) {
+      return cached.data;
+    }
+
+    const [profile, seriesRes] = await Promise.all([
+      this.getAuthorProfile(authorId, signal),
+      scheduler.request<{ series_list?: Record<string, unknown>[] }>({
+        cacheKey: `mu_author_series_${authorId}`,
+        endpoint: `/authors/${authorId}/series`,
+        method: 'POST',
+        body: { orderby: 'year' },
+        lane: 'interactive',
+        signal,
+      }),
+    ]);
+
+    if (!profile) return null;
+
+    const rawList = Array.isArray(seriesRes.data?.series_list) ? seriesRes.data.series_list : [];
+    const works: MangaUpdatesSeriesSummary[] = [];
+    const seen = new Set<number>();
+    for (const entry of rawList.slice(0, 60)) {
+      const normalized = normalizeSeriesRecord(entry);
+      if (normalized && !seen.has(normalized.id)) {
+        seen.add(normalized.id);
+        works.push(normalized);
+      }
+    }
+
+    const full: MangaUpdatesAuthorDetail = {
+      ...profile,
+      works,
+    };
+    await writeCacheEnvelope(cacheKey, full, MANGAUPDATES_CACHE_TTL.ENTITY_SERIES);
+    return full;
+  },
+
+  /**
+   * Fetch full publisher info + series list for EntityModal & Discover.
+   */
+  async getPublisherDetails(
+    publisherId: number,
+    signal?: AbortSignal
+  ): Promise<MangaUpdatesPublisherDetail | null> {
+    if (!Number.isFinite(publisherId) || publisherId <= 0) return null;
+
+    const cacheKey = `mu_pub_full_${publisherId}`;
+    const cached = await readCacheEnvelope<MangaUpdatesPublisherDetail>(cacheKey);
+    if (cached) {
+      return cached.data;
+    }
+
+    const [pubRes, seriesRes] = await Promise.all([
+      scheduler.request<Record<string, unknown>>({
+        cacheKey: `mu_pub_profile_${publisherId}`,
+        endpoint: `/publishers/${publisherId}`,
+        method: 'GET',
+        lane: 'interactive',
+        signal,
+      }),
+      scheduler.request<{ series_list?: Record<string, unknown>[] }>({
+        cacheKey: `mu_pub_series_${publisherId}`,
+        endpoint: `/publishers/${publisherId}/series`,
+        method: 'GET',
+        lane: 'interactive',
+        signal,
+      }),
+    ]);
+
+    if (pubRes.status === 404 || !pubRes.data) return null;
+    if (pubRes.status < 200 || pubRes.status >= 300) {
+      throw new Error(`MangaUpdates publisher lookup failed (HTTP ${pubRes.status}).`);
+    }
+
+    const raw = pubRes.data;
+    const stats =
+      raw.stats && typeof raw.stats === 'object'
+        ? (raw.stats as { total_series?: number }).total_series
+        : undefined;
+
+    const rawList = Array.isArray(seriesRes.data?.series_list) ? seriesRes.data.series_list : [];
+    const works: MangaUpdatesSeriesSummary[] = [];
+    const seen = new Set<number>();
+    for (const entry of rawList.slice(0, 60)) {
+      const normalized = normalizeSeriesRecord(entry);
+      if (normalized && !seen.has(normalized.id)) {
+        seen.add(normalized.id);
+        works.push(normalized);
+      }
+    }
+
+    const full: MangaUpdatesPublisherDetail = {
+      id: Number(raw.publisher_id ?? raw.id) || publisherId,
+      name: typeof raw.name === 'string' && raw.name ? raw.name : 'Publisher',
+      type: typeof raw.type === 'string' ? raw.type : undefined,
+      info: typeof raw.info === 'string' ? raw.info : undefined,
+      site: typeof raw.site === 'string' && raw.site.trim() ? raw.site.trim() : null,
+      totalSeries: typeof stats === 'number' ? stats : works.length,
+      url: typeof raw.url === 'string' ? raw.url : undefined,
+      works,
+    };
+
+    await writeCacheEnvelope(cacheKey, full, MANGAUPDATES_CACHE_TTL.ENTITY_SERIES);
+    return full;
+  },
+
+  /**
+   * Search MangaUpdates series filtered by genre name.
+   */
+  async searchByGenre(
+    genre: string,
+    options?: { page?: number; perPage?: number; signal?: AbortSignal }
+  ): Promise<MangaUpdatesSearchResult> {
+    const cleanGenre = genre.trim();
+    const page = options?.page ?? 1;
+    const perPage = options?.perPage ?? 25;
+    if (!cleanGenre) {
+      return { items: [], totalHits: 0, page, perPage };
+    }
+
+    const cacheKey = `mu_genre_${cleanGenre.toLowerCase()}_p${page}_n${perPage}`;
+    const cached = await readCacheEnvelope<MangaUpdatesSearchResult>(cacheKey);
+    if (cached) {
+      return cached.data;
+    }
+
+    const res = await scheduler.request<{
+      total_hits?: number;
+      page?: number;
+      per_page?: number;
+      results?: { record?: Record<string, unknown> }[];
+    }>({
+      cacheKey,
+      endpoint: '/series/search',
+      method: 'POST',
+      body: { included_genres: [cleanGenre], page, perpage: perPage, stype: 'title' },
+      lane: 'interactive',
+      signal: options?.signal,
+    });
+
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`MangaUpdates genre search failed (HTTP ${res.status}).`);
+    }
+
+    const rawItems = Array.isArray(res.data.results) ? res.data.results : [];
+    const items: MangaUpdatesSeriesSummary[] = [];
+    for (const entry of rawItems) {
+      if (!entry?.record || typeof entry.record !== 'object') continue;
+      const normalized = normalizeSeriesRecord(entry.record);
+      if (!normalized || isMangaUpdatesProseNovelType(normalized.type)) continue;
+      items.push(normalized);
+    }
+
+    const result: MangaUpdatesSearchResult = {
+      items,
+      totalHits: typeof res.data.total_hits === 'number' ? res.data.total_hits : items.length,
+      page: typeof res.data.page === 'number' ? res.data.page : page,
+      perPage: typeof res.data.per_page === 'number' ? res.data.per_page : perPage,
+    };
+    await writeCacheEnvelope(cacheKey, result, MANGAUPDATES_CACHE_TTL.SEARCH);
+    return result;
+  },
+
+  /**
+   * Search MangaUpdates series filtered by series type (e.g. Manga, Manhwa, Manhua).
+   */
+  async searchByType(
+    mangaType: string,
+    options?: { page?: number; perPage?: number; signal?: AbortSignal }
+  ): Promise<MangaUpdatesSearchResult> {
+    const cleanType = mangaType.trim();
+    const page = options?.page ?? 1;
+    const perPage = options?.perPage ?? 25;
+    if (!cleanType) {
+      return { items: [], totalHits: 0, page, perPage };
+    }
+
+    const cacheKey = `mu_type_${cleanType.toLowerCase()}_p${page}_n${perPage}`;
+    const cached = await readCacheEnvelope<MangaUpdatesSearchResult>(cacheKey);
+    if (cached) {
+      return cached.data;
+    }
+
+    const res = await scheduler.request<{
+      total_hits?: number;
+      page?: number;
+      per_page?: number;
+      results?: { record?: Record<string, unknown> }[];
+    }>({
+      cacheKey,
+      endpoint: '/series/search',
+      method: 'POST',
+      body: { type: [cleanType], page, perpage: perPage },
+      lane: 'interactive',
+      signal: options?.signal,
+    });
+
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new Error(`MangaUpdates type search failed (HTTP ${res.status}).`);
+    }
+
+    const rawItems = Array.isArray(res.data.results) ? res.data.results : [];
+    const items: MangaUpdatesSeriesSummary[] = [];
+    for (const entry of rawItems) {
+      if (!entry?.record || typeof entry.record !== 'object') continue;
+      const normalized = normalizeSeriesRecord(entry.record);
+      if (!normalized || isMangaUpdatesProseNovelType(normalized.type)) continue;
+      items.push(normalized);
+    }
+
+    const result: MangaUpdatesSearchResult = {
+      items,
+      totalHits: typeof res.data.total_hits === 'number' ? res.data.total_hits : items.length,
+      page: typeof res.data.page === 'number' ? res.data.page : page,
+      perPage: typeof res.data.per_page === 'number' ? res.data.per_page : perPage,
+    };
+    await writeCacheEnvelope(cacheKey, result, MANGAUPDATES_CACHE_TTL.SEARCH);
+    return result;
   },
 };
