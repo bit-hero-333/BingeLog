@@ -1,10 +1,11 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { STATUS_CONFIG } from '@/types/media';
+import { MediaType, STATUS_CONFIG } from '@/types/media';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
 import { getTextScale, getStatsCardScale } from '@/utils/sizing';
+import { getStatusLabel } from '@/utils/mediaHelpers';
 
 interface StatsHeaderProps {
   total: number;
@@ -14,6 +15,8 @@ interface StatsHeaderProps {
   onHold: number;
   dropped: number;
   meanScore: number;
+  mediaType?: MediaType | 'all';
+  hasNonVideoTypes?: boolean;
 }
 
 export function StatsHeader({
@@ -24,6 +27,8 @@ export function StatsHeader({
   onHold,
   dropped,
   meanScore,
+  mediaType = 'all',
+  hasNonVideoTypes = false,
 }: StatsHeaderProps) {
   const { colors } = useAppTheme();
   const { sizingConfig } = useMedia();
@@ -128,7 +133,9 @@ export function StatsHeader({
           <View
             style={[styles.dot, { backgroundColor: STATUS_CONFIG.watching.color }]}
           />
-          <Text style={[styles.badgeText, { color: colors.textSecondary, fontSize: Math.round(11 * textScale) }]}>Watching: {watching}</Text>
+          <Text style={[styles.badgeText, { color: colors.textSecondary, fontSize: Math.round(11 * textScale) }]}>
+            {getStatusLabel('watching', mediaType, { short: true, hasNonVideoTypes })}: {watching}
+          </Text>
         </View>
         <View style={styles.badgeItem}>
           <View

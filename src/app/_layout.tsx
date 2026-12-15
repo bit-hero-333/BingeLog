@@ -13,12 +13,15 @@ import { UpdateModal } from '@/components/UpdateModal';
 import { getTabBarScale } from '@/utils/sizing';
 
 function TabLayoutContent() {
-  const { trackedItems, sizingConfig } = useMedia();
+  const { trackedItems, sizingConfig, configuredMediaTypes } = useMedia();
   const { isDark, colors } = useAppTheme();
   const { updateAvailable } = useAppUpdater();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const tabBarScale = getTabBarScale(sizingConfig?.tabBarSize);
+  const hasNonVideoLibrary =
+    configuredMediaTypes.some((t) => t !== 'movie' && t !== 'tv') ||
+    trackedItems.some((i) => i.mediaType !== 'movie' && i.mediaType !== 'tv');
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -110,7 +113,7 @@ function TabLayoutContent() {
           name="mylist"
           options={{
             title: 'My List',
-            headerTitle: 'My Watchlist',
+            headerTitle: hasNonVideoLibrary ? 'My Library' : 'My Watchlist',
             tabBarBadge: trackedItems.length > 0 ? trackedItems.length : undefined,
             tabBarBadgeStyle: {
               backgroundColor: colors.primary,

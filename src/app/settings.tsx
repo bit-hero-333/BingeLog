@@ -4016,7 +4016,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 84 • Expo SDK 57
+              Version {currentAppVersion} • Build 85 • Expo SDK 57
             </Text>
           </View>
         )}

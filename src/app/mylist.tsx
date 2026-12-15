@@ -22,7 +22,9 @@ import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { TrackedItem, MediaType } from '@/types/media';
 import { TMDBService } from '@/services/tmdb';
-import { isTmdbMediaType } from '@/utils/mediaHelpers';
+import { HardcoverService } from '@/services/hardcover';
+import { MetronService, detectSeriesCategory } from '@/services/metron';
+import { MangaUpdatesService } from '@/services/mangaUpdates';
 import { MediaCard } from '@/components/MediaCard';
 import { MediaPosterGridCard } from '@/components/MediaPosterGridCard';
 import { ReleaseCalendarModal } from '@/components/ReleaseCalendarModal';
@@ -32,12 +34,13 @@ import { TrackModal } from '@/components/TrackModal';
 import { BingeRouletteModal } from '@/components/BingeRouletteModal';
 import { getCountdownInfo } from '@/utils/date';
 import { getTextScale, getHeaderScale, getButtonScale } from '@/utils/sizing';
+import { ALL_MEDIA_TYPES, isTmdbMediaType, MEDIA_TYPE_META } from '@/utils/mediaHelpers';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-type MediaTypeFilter = 'all' | 'movie' | 'tv';
+type MediaTypeFilter = 'all' | MediaType;
 
 type SortOption =
   | 'updated'
@@ -78,8 +81,12 @@ export default function MyListScreen() {
     saveItems,
     saveItem,
     removeItem,
-    stats,
     apiKey,
+    hardcoverApiToken,
+    metronApiToken,
+    mangaUpdatesEnabled,
+    configuredMediaTypes,
+    hasAnyConfiguredProvider,
     triggerHaptic,
     selectedRegion,
     selectedTimezone,
@@ -174,15 +181,68 @@ export default function MyListScreen() {
     }, [calendarVisible, sortModalVisible, isMediaTypeDropdownOpen, filterQuery])
   );
 
-  // Movie vs TV counts
-  const movieCount = useMemo(
-    () => trackedItems.filter((i) => i.mediaType === 'movie').length,
-    [trackedItems]
-  );
-  const tvCount = useMemo(
-    () => trackedItems.filter((i) => i.mediaType === 'tv').length,
-    [trackedItems]
-  );
+  // Per-media-type counts across library
+  const typeCounts = useMemo<Record<MediaType, number>>(() => {
+    const counts: Record<MediaType, number> = {
+      movie: 0,
+      tv: 0,
+      book: 0,
+      audiobook: 0,
+      comic: 0,
+      manga: 0,
+    };
+    trackedItems.forEach((i) => {
+      if (counts[i.mediaType] !== undefined) {
+        counts[i.mediaType]++;
+      }
+    });
+    return counts;
+  }, [trackedItems]);
+
+  // Show configured providers plus any type that already has tracked library items
+  const availableMediaTypeOptions = useMemo(() => {
+    const opts: {
+      id: MediaTypeFilter;
+      label: string;
+      count: number;
+      icon: keyof typeof Ionicons.glyphMap;
+    }[] = [
+      {
+        id: 'all',
+        label: 'All Titles',
+        count: trackedItems.length,
+        icon: 'layers-outline',
+      },
+    ];
+    for (const type of ALL_MEDIA_TYPES) {
+      if (configuredMediaTypes.includes(type) || typeCounts[type] > 0) {
+        const meta = MEDIA_TYPE_META[type];
+        opts.push({
+          id: type,
+          label: meta.pluralLabel,
+          count: typeCounts[type],
+          icon: meta.iconName,
+        });
+      }
+    }
+    return opts;
+  }, [trackedItems.length, configuredMediaTypes, typeCounts]);
+
+  const effectiveMediaTypeFilter = useMemo<MediaTypeFilter>(() => {
+    if (mediaTypeFilter === 'all') return 'all';
+    const valid = availableMediaTypeOptions.some((o) => o.id === mediaTypeFilter);
+    return valid ? mediaTypeFilter : 'all';
+  }, [mediaTypeFilter, availableMediaTypeOptions]);
+
+  const hasNonVideoInScope = useMemo(() => {
+    if (effectiveMediaTypeFilter === 'all') {
+      return (
+        trackedItems.some((i) => !isTmdbMediaType(i.mediaType)) ||
+        configuredMediaTypes.some((t) => !isTmdbMediaType(t))
+      );
+    }
+    return !isTmdbMediaType(effectiveMediaTypeFilter);
+  }, [effectiveMediaTypeFilter, trackedItems, configuredMediaTypes]);
 
   // Live upcoming releases count across watchlist
   const upcomingCount = useMemo(() => {
@@ -196,12 +256,12 @@ export default function MyListScreen() {
     }).length;
   }, [trackedItems, selectedTimezone]);
 
-  // Status counts dynamically tailored to selected mediaTypeFilter
-  const statusCounts = useMemo<Record<FilterStatus, number>>(() => {
+  // Status counts & stats dynamically scoped to effectiveMediaTypeFilter
+  const { statusCounts, scopedStats } = useMemo(() => {
     const baseItems =
-      mediaTypeFilter === 'all'
+      effectiveMediaTypeFilter === 'all'
         ? trackedItems
-        : trackedItems.filter((i) => i.mediaType === mediaTypeFilter);
+        : trackedItems.filter((i) => i.mediaType === effectiveMediaTypeFilter);
 
     const counts: Record<FilterStatus, number> = {
       all: baseItems.length,
@@ -212,6 +272,9 @@ export default function MyListScreen() {
       dropped: 0,
     };
 
+    let scoredSum = 0;
+    let scoredCount = 0;
+
     baseItems.forEach((i) => {
       if (counts[i.status] !== undefined) {
         counts[i.status]++;
@@ -219,17 +282,35 @@ export default function MyListScreen() {
       if (i.status === 'completed' && i.isAlsoPlanned) {
         counts.plan_to_watch++;
       }
+      if (i.userScore > 0) {
+        scoredSum += i.userScore;
+        scoredCount++;
+      }
     });
 
-    return counts;
-  }, [trackedItems, mediaTypeFilter]);
+    const meanScore =
+      scoredCount > 0 ? Math.round((scoredSum / scoredCount) * 10) / 10 : 0;
+
+    return {
+      statusCounts: counts,
+      scopedStats: {
+        total: baseItems.length,
+        watching: counts.watching,
+        planToWatch: counts.plan_to_watch,
+        completed: counts.completed,
+        onHold: counts.on_hold,
+        dropped: counts.dropped,
+        meanScore,
+      },
+    };
+  }, [trackedItems, effectiveMediaTypeFilter]);
 
   // Unique genres in current library / media type selection
   const availableGenres = useMemo(() => {
     const baseItems =
-      mediaTypeFilter === 'all'
+      effectiveMediaTypeFilter === 'all'
         ? trackedItems
-        : trackedItems.filter((i) => i.mediaType === mediaTypeFilter);
+        : trackedItems.filter((i) => i.mediaType === effectiveMediaTypeFilter);
 
     const genreMap = new Map<string, number>();
     baseItems.forEach((item) => {
@@ -241,15 +322,15 @@ export default function MyListScreen() {
     return Array.from(genreMap.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count);
-  }, [trackedItems, mediaTypeFilter]);
+  }, [trackedItems, effectiveMediaTypeFilter]);
 
   // Filtered & sorted items
   const displayedItems = useMemo(() => {
     let result = [...trackedItems];
 
     // Filter by Media Type
-    if (mediaTypeFilter !== 'all') {
-      result = result.filter((i) => i.mediaType === mediaTypeFilter);
+    if (effectiveMediaTypeFilter !== 'all') {
+      result = result.filter((i) => i.mediaType === effectiveMediaTypeFilter);
     }
 
     // Filter by status
@@ -268,10 +349,17 @@ export default function MyListScreen() {
       result = result.filter((i) => i.genres?.includes(selectedGenre));
     }
 
-    // Filter by query
+    // Filter by query across title, authors, narrators, publisher, and series name
     if (filterQuery.trim()) {
       const q = filterQuery.toLowerCase();
-      result = result.filter((i) => i.title.toLowerCase().includes(q));
+      result = result.filter(
+        (i) =>
+          i.title.toLowerCase().includes(q) ||
+          Boolean(i.authors?.some((a) => a.toLowerCase().includes(q))) ||
+          Boolean(i.narrators?.some((n) => n.toLowerCase().includes(q))) ||
+          Boolean(i.publisher?.toLowerCase().includes(q)) ||
+          Boolean(i.seriesName?.toLowerCase().includes(q))
+      );
     }
 
     // Sort
@@ -316,11 +404,11 @@ export default function MyListScreen() {
     });
 
     return result;
-  }, [trackedItems, mediaTypeFilter, selectedStatus, selectedGenre, filterQuery, sortBy]);
+  }, [trackedItems, effectiveMediaTypeFilter, selectedStatus, selectedGenre, filterQuery, sortBy]);
 
   const handleRefresh = async () => {
-    if (!apiKey) {
-      setRefreshBanner('Set TMDB API Key in Settings to sync');
+    if (!hasAnyConfiguredProvider) {
+      setRefreshBanner('Configure a data source in Settings to sync');
       setTimeout(() => setRefreshBanner(null), 3500);
       return;
     }
@@ -329,14 +417,18 @@ export default function MyListScreen() {
     setRefreshBanner(null);
 
     try {
-      // Find active TMDB titles that need sync
-      const activeTitles = trackedItems.filter(
-        (i) =>
-          isTmdbMediaType(i.mediaType) &&
-          (i.status === 'watching' ||
-            i.status === 'plan_to_watch' ||
-            (i.status === 'completed' && Boolean(i.isAlsoPlanned)))
-      );
+      const activeTitles = trackedItems.filter((i) => {
+        const isActiveStatus =
+          i.status === 'watching' ||
+          i.status === 'plan_to_watch' ||
+          (i.status === 'completed' && Boolean(i.isAlsoPlanned));
+        if (!isActiveStatus) return false;
+        if (isTmdbMediaType(i.mediaType)) return Boolean(apiKey);
+        if (i.mediaType === 'book' || i.mediaType === 'audiobook') return Boolean(hardcoverApiToken);
+        if (i.mediaType === 'comic') return Boolean(metronApiToken);
+        if (i.mediaType === 'manga') return Boolean(mangaUpdatesEnabled);
+        return false;
+      });
 
       if (activeTitles.length === 0) {
         setRefreshBanner('No active titles to sync');
@@ -346,26 +438,129 @@ export default function MyListScreen() {
 
       const updatedItems: TrackedItem[] = [];
       for (const item of activeTitles) {
-        if (!isTmdbMediaType(item.mediaType)) continue;
         try {
-          const details = await TMDBService.getMediaDetails(item.id, item.mediaType, apiKey, selectedRegion);
-          const updated: TrackedItem = {
-            ...item,
-            totalEpisodes: details.numberOfEpisodes ?? item.totalEpisodes,
-            totalSeasons: details.numberOfSeasons ?? item.totalSeasons,
-            totalProgress: item.mediaType === 'tv' && details.numberOfEpisodes ? details.numberOfEpisodes : item.totalProgress,
-            seasons: details.seasons && details.seasons.length > 0 ? details.seasons : item.seasons,
-            tagline: details.tagline || item.tagline,
-            releaseDate: details.releaseDate || item.releaseDate,
-            regionalReleaseDate: details.regionalReleaseDate || item.regionalReleaseDate,
-            regionalReleaseType: details.regionalReleaseType || item.regionalReleaseType,
-            nextAirDate: details.nextAirDate || item.nextAirDate,
-            nextEpisode: details.nextEpisode || item.nextEpisode,
-            originCountry: details.originCountry || item.originCountry,
-            originCountries: details.originCountries || item.originCountries,
-            lastSyncedAt: new Date().toISOString(),
-          };
-          updatedItems.push(updated);
+          if (isTmdbMediaType(item.mediaType) && apiKey) {
+            const details = await TMDBService.getMediaDetails(
+              item.id,
+              item.mediaType,
+              apiKey,
+              selectedRegion
+            );
+            updatedItems.push({
+              ...item,
+              totalEpisodes: details.numberOfEpisodes ?? item.totalEpisodes,
+              totalSeasons: details.numberOfSeasons ?? item.totalSeasons,
+              totalProgress:
+                item.mediaType === 'tv' && details.numberOfEpisodes
+                  ? details.numberOfEpisodes
+                  : item.totalProgress,
+              seasons:
+                details.seasons && details.seasons.length > 0 ? details.seasons : item.seasons,
+              tagline: details.tagline || item.tagline,
+              releaseDate: details.releaseDate || item.releaseDate,
+              regionalReleaseDate: details.regionalReleaseDate || item.regionalReleaseDate,
+              regionalReleaseType: details.regionalReleaseType || item.regionalReleaseType,
+              nextAirDate: details.nextAirDate || item.nextAirDate,
+              nextEpisode: details.nextEpisode || item.nextEpisode,
+              originCountry: details.originCountry || item.originCountry,
+              originCountries: details.originCountries || item.originCountries,
+              lastSyncedAt: new Date().toISOString(),
+            });
+          } else if (
+            (item.mediaType === 'book' || item.mediaType === 'audiobook') &&
+            hardcoverApiToken
+          ) {
+            const details = await HardcoverService.getBookDetails(item.id, hardcoverApiToken);
+            if (details) {
+              const firstAudio =
+                (item.editionId
+                  ? details.audiobookEditions.find((e) => e.id === item.editionId)
+                  : undefined) || details.audiobookEditions[0];
+              updatedItems.push({
+                ...item,
+                posterPath: item.posterPath || details.coverUrl || null,
+                overview: item.overview || details.description || undefined,
+                authors: details.authors.length > 0 ? details.authors : item.authors,
+                genres: details.genres.length > 0 ? details.genres : item.genres,
+                seriesName: details.series?.seriesName || item.seriesName,
+                seriesPosition: details.series?.position ?? item.seriesPosition,
+                seriesBooksCount: details.series?.booksCount ?? item.seriesBooksCount,
+                totalPages:
+                  item.mediaType === 'book' ? item.totalPages ?? details.pages : item.totalPages,
+                totalAudioSeconds:
+                  item.mediaType === 'audiobook'
+                    ? item.totalAudioSeconds ?? firstAudio?.audioSeconds ?? details.audioSeconds
+                    : item.totalAudioSeconds,
+                narrators:
+                  item.mediaType === 'audiobook' && (!item.narrators || item.narrators.length === 0)
+                    ? firstAudio?.narrators || item.narrators
+                    : item.narrators,
+                externalUrl:
+                  item.externalUrl ||
+                  (details.slug ? `https://hardcover.app/books/${details.slug}` : undefined),
+                lastSyncedAt: new Date().toISOString(),
+              });
+            }
+          } else if (item.mediaType === 'comic' && metronApiToken) {
+            const [seriesRes, issuesRes] = await Promise.all([
+              MetronService.getSeriesDetails(item.id, metronApiToken, undefined, 'background'),
+              !item.posterPath
+                ? MetronService.getSeriesIssueList(
+                    item.id,
+                    metronApiToken,
+                    1,
+                    false,
+                    undefined,
+                    'background'
+                  )
+                : Promise.resolve(null),
+            ]);
+            const firstCover = issuesRes?.results?.find((iss) => Boolean(iss.image))?.image;
+            if (seriesRes || firstCover) {
+              updatedItems.push({
+                ...item,
+                posterPath: item.posterPath || firstCover || null,
+                overview: seriesRes?.desc || item.overview,
+                publisher: seriesRes?.publisher?.name || item.publisher,
+                totalIssues:
+                  typeof seriesRes?.issue_count === 'number'
+                    ? seriesRes.issue_count
+                    : item.totalIssues,
+                comicCategory: seriesRes?.series_type?.name
+                  ? detectSeriesCategory(seriesRes.series_type.name)
+                  : item.comicCategory,
+                genres:
+                  seriesRes?.genres && seriesRes.genres.length > 0
+                    ? seriesRes.genres.map((g) => g.name)
+                    : item.genres,
+                externalUrl: item.externalUrl || `https://metron.cloud/series/${item.id}/`,
+                lastSyncedAt: new Date().toISOString(),
+              });
+            }
+          } else if (item.mediaType === 'manga' && mangaUpdatesEnabled) {
+            const detail = await MangaUpdatesService.getSeriesDetail(item.id, {
+              lane: 'background',
+            });
+            if (detail) {
+              const engOrOrigPub =
+                detail.publishers.find((p) => p.type === 'English') || detail.publishers[0];
+              updatedItems.push({
+                ...item,
+                posterPath: item.posterPath || detail.coverUrl || null,
+                overview: detail.description || item.overview,
+                genres: detail.genres.length > 0 ? detail.genres : item.genres,
+                authors:
+                  detail.authors.length > 0 ? detail.authors.map((a) => a.name) : item.authors,
+                publisher: engOrOrigPub?.name || item.publisher,
+                totalChapters: detail.latestChapter ?? item.totalChapters,
+                totalVolumes: detail.volumesCount ?? item.totalVolumes,
+                mangaStatus: detail.status || item.mangaStatus,
+                mangaType: detail.type || item.mangaType,
+                externalUrl: detail.url || item.externalUrl,
+                lastSyncedAt: new Date().toISOString(),
+              });
+            }
+          }
         } catch {
           // Skip silently on item error
         }
@@ -454,7 +649,7 @@ export default function MyListScreen() {
             style={[
               styles.mediaTypeDropdownBtn,
               { backgroundColor: colors.card, borderColor: colors.cardBorder, minHeight: Math.max(36, Math.round(38 * buttonScale)) },
-              mediaTypeFilter !== 'all' && { borderColor: colors.primary, backgroundColor: colors.primaryBg },
+              effectiveMediaTypeFilter !== 'all' && { borderColor: colors.primary, backgroundColor: colors.primaryBg },
             ]}
             onPress={() => {
               triggerHaptic('selection');
@@ -463,31 +658,27 @@ export default function MyListScreen() {
             }}>
             <Ionicons
               name={
-                mediaTypeFilter === 'movie'
-                  ? 'film-outline'
-                  : mediaTypeFilter === 'tv'
-                  ? 'tv-outline'
-                  : 'layers-outline'
+                effectiveMediaTypeFilter === 'all'
+                  ? 'layers-outline'
+                  : MEDIA_TYPE_META[effectiveMediaTypeFilter].iconName
               }
               size={Math.round(14 * textScale)}
-              color={mediaTypeFilter !== 'all' ? colors.primary : colors.textSecondary}
+              color={effectiveMediaTypeFilter !== 'all' ? colors.primary : colors.textSecondary}
             />
             <Text
               style={[
                 styles.mediaTypeDropdownText,
-                { color: mediaTypeFilter !== 'all' ? colors.primary : colors.text, fontSize: Math.round(12.5 * textScale) },
+                { color: effectiveMediaTypeFilter !== 'all' ? colors.primary : colors.text, fontSize: Math.round(12.5 * textScale) },
               ]}
               numberOfLines={1}>
-              {mediaTypeFilter === 'movie'
-                ? `Movies (${movieCount})`
-                : mediaTypeFilter === 'tv'
-                ? `TV (${tvCount})`
-                : `All (${trackedItems.length})`}
+              {effectiveMediaTypeFilter === 'all'
+                ? `All (${trackedItems.length})`
+                : `${MEDIA_TYPE_META[effectiveMediaTypeFilter].pluralLabel} (${typeCounts[effectiveMediaTypeFilter]})`}
             </Text>
             <Ionicons
               name={isMediaTypeDropdownOpen ? 'chevron-up' : 'chevron-down'}
               size={Math.round(13 * textScale)}
-              color={mediaTypeFilter !== 'all' ? colors.primary : colors.textSecondary}
+              color={effectiveMediaTypeFilter !== 'all' ? colors.primary : colors.textSecondary}
             />
           </Pressable>
 
@@ -549,29 +740,8 @@ export default function MyListScreen() {
               styles.inlineMediaTypeDropdown,
               { backgroundColor: colors.card, borderColor: colors.cardBorder },
             ]}>
-            {(
-              [
-                {
-                  id: 'all' as const,
-                  label: 'All Titles',
-                  count: trackedItems.length,
-                  icon: 'layers-outline' as const,
-                },
-                {
-                  id: 'movie' as const,
-                  label: 'Movies',
-                  count: movieCount,
-                  icon: 'film-outline' as const,
-                },
-                {
-                  id: 'tv' as const,
-                  label: 'TV Shows',
-                  count: tvCount,
-                  icon: 'tv-outline' as const,
-                },
-              ] as const
-            ).map((opt, idx, arr) => {
-              const isSelected = mediaTypeFilter === opt.id;
+            {availableMediaTypeOptions.map((opt, idx, arr) => {
+              const isSelected = effectiveMediaTypeFilter === opt.id;
               const isLast = idx === arr.length - 1;
               return (
                 <Pressable
@@ -585,6 +755,7 @@ export default function MyListScreen() {
                     triggerHaptic('selection');
                     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
                     setMediaTypeFilter(opt.id);
+                    setSelectedGenre(null);
                     setIsMediaTypeDropdownOpen(false);
                   }}>
                   <View style={styles.inlineMediaTypeOptionLeft}>
@@ -644,6 +815,8 @@ export default function MyListScreen() {
           selectedStatus={selectedStatus}
           onSelect={setSelectedStatus}
           counts={statusCounts}
+          mediaType={effectiveMediaTypeFilter}
+          hasNonVideoTypes={hasNonVideoInScope}
         />
       </View>
 
@@ -744,15 +917,17 @@ export default function MyListScreen() {
           />
         }
         ListHeaderComponent={
-          trackedItems.length > 0 ? (
+          scopedStats.total > 0 ? (
             <StatsHeader
-              total={stats.total}
-              watching={stats.watching}
-              planToWatch={stats.planToWatch}
-              completed={stats.completed}
-              onHold={stats.onHold}
-              dropped={stats.dropped}
-              meanScore={stats.meanScore}
+              total={scopedStats.total}
+              watching={scopedStats.watching}
+              planToWatch={scopedStats.planToWatch}
+              completed={scopedStats.completed}
+              onHold={scopedStats.onHold}
+              dropped={scopedStats.dropped}
+              meanScore={scopedStats.meanScore}
+              mediaType={effectiveMediaTypeFilter}
+              hasNonVideoTypes={hasNonVideoInScope}
             />
           ) : null
         }
@@ -766,7 +941,7 @@ export default function MyListScreen() {
             </Text>
             <Text style={[styles.emptySub, { color: colors.textSecondary, fontSize: Math.round(13 * textScale) }]} selectable={true}>
               {trackedItems.length === 0
-                ? 'Explore trending movies & TV shows and add them to your tracker.'
+                ? 'Explore titles in Discover and add them to your library.'
                 : 'Try changing your filters, genre selection, or search keyword.'}
             </Text>
 
@@ -795,7 +970,7 @@ export default function MyListScreen() {
             <View style={[styles.sortModalHeader, { borderBottomColor: colors.divider }]}>
               <View style={styles.sortModalHeaderTitleRow}>
                 <Ionicons name="swap-vertical" size={Math.round(18 * headerScale)} color={colors.primary} />
-                <Text style={[styles.sortModalTitle, { color: colors.text, fontSize: Math.round(16 * headerScale) }]} selectable={true}>Sort Watchlist</Text>
+                <Text style={[styles.sortModalTitle, { color: colors.text, fontSize: Math.round(16 * headerScale) }]} selectable={true}>Sort Library</Text>
               </View>
               <Pressable
                 onPress={() => setSortModalVisible(false)}
@@ -871,7 +1046,7 @@ export default function MyListScreen() {
         visible={rouletteVisible}
         onClose={() => setRouletteVisible(false)}
         onSelectItem={handleCardPress}
-        initialFormat={mediaTypeFilter}
+        initialFormat={isTmdbMediaType(effectiveMediaTypeFilter) ? effectiveMediaTypeFilter : 'all'}
       />
 
       {/* Interactive Release Calendar Modal */}

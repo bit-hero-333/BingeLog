@@ -1,9 +1,10 @@
 import React from 'react';
 import { ScrollView, Text, StyleSheet, Pressable, View, ColorValue } from 'react-native';
-import { MediaStatus, STATUS_CONFIG } from '@/types/media';
+import { MediaStatus, MediaType, STATUS_CONFIG } from '@/types/media';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
 import { getTextScale } from '@/utils/sizing';
+import { getStatusLabel } from '@/utils/mediaHelpers';
 
 export type FilterStatus = 'all' | MediaStatus;
 
@@ -11,12 +12,16 @@ interface StatusFilterChipsProps {
   selectedStatus: FilterStatus;
   onSelect: (status: FilterStatus) => void;
   counts: Record<FilterStatus, number>;
+  mediaType?: MediaType | 'all';
+  hasNonVideoTypes?: boolean;
 }
 
 export function StatusFilterChips({
   selectedStatus,
   onSelect,
   counts,
+  mediaType = 'all',
+  hasNonVideoTypes = false,
 }: StatusFilterChipsProps) {
   const { colors } = useAppTheme();
   const { triggerHaptic, sizingConfig } = useMedia();
@@ -24,8 +29,19 @@ export function StatusFilterChips({
 
   const options: { id: FilterStatus; label: string; color: ColorValue }[] = [
     { id: 'all', label: 'All', color: colors.primary },
-    { id: 'watching', label: 'Watching', color: STATUS_CONFIG.watching.color },
-    { id: 'plan_to_watch', label: 'Plan to Watch', color: STATUS_CONFIG.plan_to_watch.color },
+    {
+      id: 'watching',
+      label: getStatusLabel('watching', mediaType, {
+        short: mediaType !== 'all' || !hasNonVideoTypes,
+        hasNonVideoTypes,
+      }),
+      color: STATUS_CONFIG.watching.color,
+    },
+    {
+      id: 'plan_to_watch',
+      label: getStatusLabel('plan_to_watch', mediaType, { hasNonVideoTypes }),
+      color: STATUS_CONFIG.plan_to_watch.color,
+    },
     { id: 'completed', label: 'Completed', color: STATUS_CONFIG.completed.color },
     { id: 'on_hold', label: 'On Hold', color: STATUS_CONFIG.on_hold.color },
     { id: 'dropped', label: 'Dropped', color: STATUS_CONFIG.dropped.color },
