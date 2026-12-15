@@ -3422,7 +3422,13 @@ export default function SettingsScreen() {
               METRON (COMICS)
             </Text>
             <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-              Bearer API token from metron.cloud for comic series, issues, cover art, and release dates.
+              Bearer API token from{' '}
+              <Text
+                style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
+                onPress={() => void Linking.openURL('https://metron.cloud')}>
+                metron.cloud
+              </Text>{' '}
+              for comic series, issues, cover art, and release dates.
             </Text>
 
             <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}>
@@ -3558,7 +3564,13 @@ export default function SettingsScreen() {
               MANGAUPDATES (MANGA)
             </Text>
             <Text style={[styles.cardDescription, dynTypography.cardDescription, { color: colors.textSecondary, marginBottom: 8 }]}>
-              Manga, manhwa, and manhua metadata, chapters, volumes, and cover art from mangaupdates.com.
+              Manga, manhwa, and manhua metadata, chapters, volumes, and cover art from{' '}
+              <Text
+                style={[styles.bold, { color: colors.primary, textDecorationLine: 'underline' }]}
+                onPress={() => void Linking.openURL('https://www.mangaupdates.com')}>
+                mangaupdates.com
+              </Text>
+              .
             </Text>
 
             <View style={styles.toggleRow}>
@@ -4004,7 +4016,7 @@ export default function SettingsScreen() {
             </Text>
 
             <Text selectable style={[styles.infoVersion, { color: colors.primary, fontSize: 11 * textScale }]}>
-              Version {currentAppVersion} • Build 82 • Expo SDK 57
+              Version {currentAppVersion} • Build 83 • Expo SDK 57
             </Text>
           </View>
         )}

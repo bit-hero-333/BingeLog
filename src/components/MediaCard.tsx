@@ -2,16 +2,23 @@ import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, Pressable, StyleProp, ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
-import { TMDBMediaItem, TrackedItem, STATUS_CONFIG, MediaType } from '@/types/media';
+import { TMDBMediaItem, DiscoverMediaItem, TrackedItem, STATUS_CONFIG, MediaType } from '@/types/media';
 import { formatDateDisplay, getRelativeTime, formatRuntime, getCountdownInfo } from '@/utils/date';
-import { getMediaCoverUrl, getMediaProgressSummary, getStatusLabel, MEDIA_TYPE_META } from '@/utils/mediaHelpers';
+import {
+  getMediaCoverUrl,
+  getMediaProgressSummary,
+  getStatusLabel,
+  formatAudioDuration,
+  isTmdbMediaType,
+  MEDIA_TYPE_META,
+} from '@/utils/mediaHelpers';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMedia } from '@/context/MediaContext';
 import { getTextScale, getHeaderScale, getPosterScale, getCardScale, getRatingScale } from '@/utils/sizing';
 import { computeCompleteShowRating } from '@/utils/ratings';
 
 interface MediaCardProps {
-  item: TMDBMediaItem | TrackedItem;
+  item: TMDBMediaItem | DiscoverMediaItem | TrackedItem;
   trackedRecord?: TrackedItem;
   onPress: () => void;
   onQuickTrack?: () => void;
@@ -35,24 +42,41 @@ export function MediaCard({
   const posterScale = getPosterScale(sizingConfig?.posterSize);
   const cardScale = getCardScale(sizingConfig?.cardSize);
   const ratingScale = getRatingScale(sizingConfig?.ratingSize);
-  // Normalize fields between TMDBMediaItem and TrackedItem
+  // Normalize fields across TMDBMediaItem, DiscoverMediaItem, and TrackedItem
   const isTrackedItem = 'status' in item;
+  const isDiscoverItem = !isTrackedItem && 'mediaType' in item;
   const title = ('title' in item && item.title) ? item.title : ('name' in item ? item.name : 'Untitled');
-  const posterPath = isTrackedItem ? (item as TrackedItem).posterPath : (item as TMDBMediaItem).poster_path;
+  const posterPath = isTrackedItem
+    ? (item as TrackedItem).posterPath
+    : isDiscoverItem
+    ? (item as DiscoverMediaItem).posterPath
+    : (item as TMDBMediaItem).poster_path;
   const mediaType: MediaType = isTrackedItem
     ? (item as TrackedItem).mediaType
+    : isDiscoverItem
+    ? (item as DiscoverMediaItem).mediaType
     : ((item as TMDBMediaItem).media_type || 'movie');
 
   const releaseDate = isTrackedItem
     ? (item as TrackedItem).releaseYear
+    : isDiscoverItem
+    ? ((item as DiscoverMediaItem).releaseDate || (item as DiscoverMediaItem).releaseYear)
     : ((item as TMDBMediaItem).release_date || (item as TMDBMediaItem).first_air_date);
   const releaseYear = releaseDate ? releaseDate.substring(0, 4) : '';
 
   const voteAverage = isTrackedItem
     ? (item as TrackedItem).voteAverage
+    : isDiscoverItem
+    ? (item as DiscoverMediaItem).voteAverage
     : (item as TMDBMediaItem).vote_average;
 
   const currentTracked = trackedRecord || (isTrackedItem ? (item as TrackedItem) : undefined);
+
+  const subtitle = isDiscoverItem
+    ? (item as DiscoverMediaItem).subtitle
+    : currentTracked
+    ? currentTracked.authors?.join(', ') || currentTracked.publisher || currentTracked.mangaType
+    : undefined;
   const posterUrl = getMediaCoverUrl(posterPath, 'w342');
 
   const isDualStatus = Boolean(
@@ -188,6 +212,13 @@ export function MediaCard({
             selectable={true}>
             {title}
           </Text>
+          {subtitle ? (
+            <Text
+              style={[styles.subtitleText, { color: colors.textSecondary, fontSize: 11.5 * textScale }]}
+              numberOfLines={1}>
+              {subtitle}
+            </Text>
+          ) : null}
         </View>
 
         <View style={styles.metaRow}>
@@ -205,7 +236,7 @@ export function MediaCard({
             </View>
           )}
 
-          {/* Media format progress chip */}
+          {/* Media format progress / info chip */}
           {currentTracked ? (
             mediaType === 'tv' ? (
               <View style={[styles.progressChip, { backgroundColor: colors.primaryBg }]}>
@@ -240,7 +271,27 @@ export function MediaCard({
                 </View>
               );
             })()
-          ) : null}
+          ) : isDiscoverItem ? (() => {
+            const d = item as DiscoverMediaItem;
+            let infoLabel = '';
+            if (d.mediaType === 'book' && d.totalPages) infoLabel = `${d.totalPages} pgs`;
+            else if (d.mediaType === 'audiobook' && d.totalAudioSeconds) infoLabel = formatAudioDuration(d.totalAudioSeconds);
+            else if (d.mediaType === 'comic' && d.totalIssues) infoLabel = `${d.totalIssues} issues`;
+            else if (d.mediaType === 'manga' && d.totalChapters) infoLabel = `${d.totalChapters} ch`;
+            if (!infoLabel) return null;
+            return (
+              <View style={[styles.progressChip, { backgroundColor: colors.primaryBg }]}>
+                <Ionicons
+                  name={MEDIA_TYPE_META[mediaType]?.iconName || 'bookmark-outline'}
+                  size={11 * textScale}
+                  color={colors.primary}
+                />
+                <Text style={[styles.progressChipText, { color: colors.primary, fontSize: 11 * textScale }]}>
+                  {infoLabel}
+                </Text>
+              </View>
+            );
+          })() : null}
 
           {voteAverage ? (
             <View style={styles.ratingBadge}>
@@ -345,7 +396,7 @@ export function MediaCard({
           )}
 
           {/* Quick Release Reminder button */}
-          {countdownTarget?.isUpcoming && onSetReminder && (
+          {countdownTarget?.isUpcoming && onSetReminder && isTmdbMediaType(mediaType) && (
             <Pressable
               style={({ pressed }) => [
                 styles.reminderButton,
@@ -466,6 +517,10 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     lineHeight: 20,
+  },
+  subtitleText: {
+    marginTop: 2,
+    fontWeight: '500',
   },
   metaRow: {
     flexDirection: 'row',

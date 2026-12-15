@@ -23,6 +23,7 @@ import { useRouter } from 'expo-router';
 import { useAppTheme } from '@/context/ThemeContext';
 import {
   TMDBMediaItem,
+  DiscoverMediaItem,
   TrackedItem,
   MediaStatus,
   STATUS_CONFIG,
@@ -39,7 +40,12 @@ import {
   MediaTrailerInfo,
 } from '@/types/media';
 import { TMDBService } from '@/services/tmdb';
-import { isTmdbMediaType } from '@/utils/mediaHelpers';
+import {
+  isTmdbMediaType,
+  getMediaCoverUrl,
+  getStatusLabel,
+  MEDIA_TYPE_META,
+} from '@/utils/mediaHelpers';
 import { getCachedTrailers, saveCachedTrailers } from '@/services/trailerCache';
 import { useMedia } from '@/context/MediaContext';
 import {
@@ -78,7 +84,7 @@ import { getCountryName } from '@/utils/country';
 
 interface TrackModalProps {
   visible: boolean;
-  item: TMDBMediaItem | TrackedItem | null;
+  item: TMDBMediaItem | DiscoverMediaItem | TrackedItem | null;
   existingRecord?: TrackedItem;
   onClose: () => void;
   onSave: (record: TrackedItem) => void;
@@ -86,7 +92,7 @@ interface TrackModalProps {
 }
 
 interface FormContentProps {
-  item: TMDBMediaItem | TrackedItem;
+  item: TMDBMediaItem | DiscoverMediaItem | TrackedItem;
   existingRecord?: TrackedItem;
   onClose: () => void;
   onSave: (record: TrackedItem) => void;
@@ -225,9 +231,13 @@ function TrackModalFormContent({
   const [localShowSpecials, setLocalShowSpecials] = useState<boolean>(showSeasonSpecials);
 
   const isTracked = 'status' in item;
+  const isDiscover = !isTracked && 'mediaType' in item;
+  const discoverItem = isDiscover ? (item as DiscoverMediaItem) : null;
   const id = item.id;
   const mediaType: MediaType = isTracked
     ? (item as TrackedItem).mediaType
+    : discoverItem
+    ? discoverItem.mediaType
     : ((item as TMDBMediaItem).media_type || 'movie');
   const title: string =
     ('title' in item && item.title)
@@ -235,13 +245,19 @@ function TrackModalFormContent({
       : ('name' in item && item.name ? item.name : 'Untitled');
   const posterPath = isTracked
     ? (item as TrackedItem).posterPath
+    : discoverItem
+    ? discoverItem.posterPath
     : (item as TMDBMediaItem).poster_path;
   const releaseDate = isTracked
     ? (item as TrackedItem).releaseYear
+    : discoverItem
+    ? (discoverItem.releaseDate || discoverItem.releaseYear)
     : ((item as TMDBMediaItem).release_date || (item as TMDBMediaItem).first_air_date);
   const releaseYear = releaseDate ? releaseDate.substring(0, 4) : '';
   const voteAverage = isTracked
     ? (item as TrackedItem).voteAverage
+    : discoverItem
+    ? discoverItem.voteAverage
     : (item as TMDBMediaItem).vote_average;
   const overview = item.overview || '';
 
@@ -1279,6 +1295,8 @@ function TrackModalFormContent({
           ? detailedInfo.genres.map((g) => g.name)
           : existingRecord?.genres && existingRecord.genres.length > 0
           ? existingRecord.genres
+          : discoverItem?.genres && discoverItem.genres.length > 0
+          ? discoverItem.genres
           : (item as any)?.genre_ids && Array.isArray((item as any).genre_ids)
           ? ((item as any).genre_ids as number[]).map((gid) => TMDB_GENRE_MAP[gid]).filter(Boolean)
           : undefined,
@@ -1319,6 +1337,34 @@ function TrackModalFormContent({
       // Release Alert Configuration
       reminder: reminderConfig,
 
+      // Book, Audiobook, Comic & Manga metadata
+      authors: existingRecord?.authors ?? discoverItem?.authors,
+      narrators: existingRecord?.narrators ?? discoverItem?.narrators,
+      pagesRead: existingRecord?.pagesRead,
+      totalPages: existingRecord?.totalPages ?? discoverItem?.totalPages,
+      listenedSeconds: existingRecord?.listenedSeconds,
+      totalAudioSeconds: existingRecord?.totalAudioSeconds ?? discoverItem?.totalAudioSeconds,
+      editionId: existingRecord?.editionId,
+      editionFormat: existingRecord?.editionFormat,
+      isbn: existingRecord?.isbn,
+      seriesName: existingRecord?.seriesName ?? discoverItem?.seriesName,
+      seriesPosition: existingRecord?.seriesPosition ?? discoverItem?.seriesPosition,
+      seriesBooksCount: existingRecord?.seriesBooksCount ?? discoverItem?.seriesBooksCount,
+      publisher: existingRecord?.publisher ?? discoverItem?.publisher,
+      comicCategory: existingRecord?.comicCategory ?? discoverItem?.comicCategory,
+      totalIssues: existingRecord?.totalIssues ?? discoverItem?.totalIssues,
+      readIssueKeys: existingRecord?.readIssueKeys,
+      readIssuesHistory: existingRecord?.readIssuesHistory,
+      issueRatings: existingRecord?.issueRatings,
+      comicVolume: existingRecord?.comicVolume ?? discoverItem?.comicVolume,
+      chaptersRead: existingRecord?.chaptersRead,
+      totalChapters: existingRecord?.totalChapters ?? discoverItem?.totalChapters,
+      volumesRead: existingRecord?.volumesRead,
+      totalVolumes: existingRecord?.totalVolumes ?? discoverItem?.totalVolumes,
+      mangaType: existingRecord?.mangaType ?? discoverItem?.mangaType,
+      mangaStatus: existingRecord?.mangaStatus ?? discoverItem?.mangaStatus,
+      externalUrl: existingRecord?.externalUrl ?? discoverItem?.externalUrl,
+
       notes: notes.trim(),
     };
     triggerHaptic('success');
@@ -1345,7 +1391,7 @@ function TrackModalFormContent({
     );
   };
 
-  const posterUrl = TMDBService.getImageUrl(posterPath, 'w342');
+  const posterUrl = getMediaCoverUrl(posterPath, 'w342');
   const currentScoreLabel =
     MAL_SCORES.find((s) => s.score === score)?.label || 'Select Score';
   const startedIsoForLabel = combineDateAndTimeToIso(startedAt, startedTime, dateFormat);
@@ -1706,7 +1752,7 @@ function TrackModalFormContent({
                       <Text style={[styles.syncFeedbackText, { color: colors.primary, fontSize: 10 * textScale }]}>{syncFeedback}</Text>
                     </View>
                   ) : null}
-                  {apiKey ? (
+                  {apiKey && isTmdbMediaType(mediaType) ? (
                     <Pressable
                       onPress={handleSyncTMDB}
                       style={[styles.syncButton, { backgroundColor: colors.inputBg }]}
@@ -1727,7 +1773,9 @@ function TrackModalFormContent({
 
               <View style={styles.metaBadgeRow}>
                 <View style={[styles.typeTag, { backgroundColor: colors.primaryBg }]}>
-                  <Text style={[styles.typeTagText, { color: colors.primary, fontSize: 9 * textScale }]}>{mediaType.toUpperCase()}</Text>
+                  <Text style={[styles.typeTagText, { color: colors.primary, fontSize: 9 * textScale }]}>
+                    {(MEDIA_TYPE_META[mediaType]?.shortLabel || mediaType).toUpperCase()}
+                  </Text>
                 </View>
 
                 {mediaType === 'tv' && (totalEpisodes || totalSeasons) ? (
@@ -1965,7 +2013,7 @@ function TrackModalFormContent({
 
   // 1.5 Streaming & Watch Providers Section
   const renderStreamingAvailability = () => {
-    if (streamingDisplayStrategy === 'none') return null;
+    if (!isTmdbMediaType(mediaType) || streamingDisplayStrategy === 'none') return null;
 
     const allProviders = detailedInfo?.watchProviders;
     const availableCountryCodes = Object.keys(allProviders || {}).sort();
@@ -2727,7 +2775,7 @@ function TrackModalFormContent({
             ) : null}
 
             {/* Opt-In Official Trailers Section */}
-            {showTrailers && (isLoadingTrailers || trailers.length > 0) && (
+            {isTmdbMediaType(mediaType) && showTrailers && (isLoadingTrailers || trailers.length > 0) && (
               <View style={{ marginBottom: 12, gap: 8 }}>
                 {isLoadingTrailers ? (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}>
@@ -3102,7 +3150,7 @@ function TrackModalFormContent({
                       { color: colors.textSecondary },
                       isSelected && { color: config.color, fontWeight: '700' },
                     ]}>
-                    {config.shortLabel}
+                    {getStatusLabel(st, mediaType, { short: true })}
                   </Text>
                 </Pressable>
               );
@@ -4589,7 +4637,7 @@ function TrackModalFormContent({
             setSelectedEntity(entity);
           }}
           onClose={() => setSelectedEpisodeForDetail(null)}
-          item={item}
+          item={isDiscover ? null : (item as TMDBMediaItem | TrackedItem)}
           existingRecord={existingRecord}
           onSaveReminder={handleSaveReminder}
           onRemoveReminder={handleRemoveReminder}
@@ -4679,7 +4727,7 @@ function TrackModalFormContent({
             });
           }}
           onClose={() => setSelectedSeasonForDetail(null)}
-          item={item}
+          item={isDiscover ? null : (item as TMDBMediaItem | TrackedItem)}
           existingRecord={existingRecord}
         />
       )}
@@ -4787,9 +4835,10 @@ function TrackModalFormContent({
       />
 
       {/* Release Reminder Configuration Modal */}
-      <ReleaseReminderModal
-        visible={showReminderModal}
-        item={item}
+      {isTmdbMediaType(mediaType) && !isDiscover && (
+        <ReleaseReminderModal
+          visible={showReminderModal}
+          item={item as TMDBMediaItem | TrackedItem}
         existingRecord={
           existingRecord
             ? {
@@ -4826,6 +4875,7 @@ function TrackModalFormContent({
         onSaveReminder={handleSaveReminder}
         onRemoveReminder={handleRemoveReminder}
       />
+      )}
     </View>
   );
 }

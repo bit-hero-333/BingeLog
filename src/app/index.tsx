@@ -19,10 +19,15 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { useMedia } from '@/context/MediaContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { TMDBService } from '@/services/tmdb';
+import { HardcoverService } from '@/services/hardcover';
+import { MetronService, detectSeriesCategory } from '@/services/metron';
+import { MangaUpdatesService } from '@/services/mangaUpdates';
 import {
   TMDBMediaItem,
+  DiscoverMediaItem,
   TrackedItem,
   MediaType,
+  TmdbMediaType,
   MultiDiscoverFilter,
   DEFAULT_MULTI_DISCOVER_FILTER,
   DiscoverReleaseWindow,
@@ -36,8 +41,16 @@ import { ReleaseReminderModal } from '@/components/ReleaseReminderModal';
 import { BingeRouletteModal } from '@/components/BingeRouletteModal';
 import { getTextScale, getHeaderScale } from '@/utils/sizing';
 import { getCountryName } from '@/utils/country';
+import { formatAudioDuration, isTmdbMediaType, MEDIA_TYPE_META } from '@/utils/mediaHelpers';
 
 type DiscoverFeedTab = 'upcoming' | 'trending';
+type DiscoverCategory = 'all_video' | 'movie' | 'tv' | 'book' | 'audiobook' | 'comic' | 'manga';
+
+interface CategoryOption {
+  id: DiscoverCategory;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}
 
 export default function DiscoverScreen() {
   const router = useRouter();
@@ -47,6 +60,10 @@ export default function DiscoverScreen() {
   const { colors } = useAppTheme();
   const {
     apiKey,
+    hardcoverApiToken,
+    metronApiToken,
+    mangaUpdatesEnabled,
+    hasAnyConfiguredProvider,
     saveItem,
     removeItem,
     getTrackedStatus,
@@ -63,17 +80,63 @@ export default function DiscoverScreen() {
   const textScale = getTextScale(sizingConfig?.textSize);
   const headerScale = getHeaderScale(sizingConfig?.headerSize);
 
-  // Active top feed tab: 'trending' now (default) vs 'upcoming' drops
+  // Dynamically expose only configured/enabled provider categories
+  const availableCategories = useMemo<CategoryOption[]>(() => {
+    const list: CategoryOption[] = [];
+    if (apiKey && apiKey.trim()) {
+      list.push(
+        { id: 'all_video', label: 'All', icon: 'sparkles-outline' },
+        { id: 'movie', label: 'Movies', icon: 'film-outline' },
+        { id: 'tv', label: 'TV Shows', icon: 'tv-outline' }
+      );
+    }
+    if (hardcoverApiToken && hardcoverApiToken.trim()) {
+      list.push(
+        { id: 'book', label: 'Books', icon: 'book-outline' },
+        { id: 'audiobook', label: 'Audiobooks', icon: 'headset-outline' }
+      );
+    }
+    if (metronApiToken && metronApiToken.trim()) {
+      list.push({ id: 'comic', label: 'Comics', icon: 'albums-outline' });
+    }
+    if (mangaUpdatesEnabled) {
+      list.push({ id: 'manga', label: 'Manga', icon: 'library-outline' });
+    }
+    return list;
+  }, [apiKey, hardcoverApiToken, metronApiToken, mangaUpdatesEnabled]);
+
+  const [selectedCategory, setSelectedCategory] = useState<DiscoverCategory>('all_video');
+
+  // Active top feed tab: 'trending' now (default) vs 'upcoming' drops (video categories)
   const [feedTab, setFeedTab] = useState<DiscoverFeedTab>('trending');
   const requestIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [multiFilter, setMultiFilter] = useState<MultiDiscoverFilter>(DEFAULT_MULTI_DISCOVER_FILTER);
   const [filterModalVisible, setFilterModalVisible] = useState(false);
 
+  const effectiveCategory = useMemo<DiscoverCategory | null>(() => {
+    if (availableCategories.length === 0) return null;
+    if (activeDiscoverFilter && apiKey) {
+      return multiFilter.mediaType === 'movie'
+        ? 'movie'
+        : multiFilter.mediaType === 'tv'
+        ? 'tv'
+        : 'all_video';
+    }
+    const found = availableCategories.some((c) => c.id === selectedCategory);
+    return found ? selectedCategory : availableCategories[0].id;
+  }, [availableCategories, activeDiscoverFilter, apiKey, multiFilter.mediaType, selectedCategory]);
+
+  const isVideoCategory =
+    effectiveCategory === 'all_video' ||
+    effectiveCategory === 'movie' ||
+    effectiveCategory === 'tv';
+
   // Results & Pagination
-  const [items, setItems] = useState<TMDBMediaItem[]>([]);
+  const [items, setItems] = useState<(TMDBMediaItem | DiscoverMediaItem)[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
@@ -82,7 +145,7 @@ export default function DiscoverScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Selected item for TrackModal
-  const [activeItem, setActiveItem] = useState<TMDBMediaItem | TrackedItem | null>(null);
+  const [activeItem, setActiveItem] = useState<TMDBMediaItem | DiscoverMediaItem | TrackedItem | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [rouletteVisible, setRouletteVisible] = useState(false);
 
@@ -202,11 +265,223 @@ export default function DiscoverScreen() {
     ])
   );
 
-  // Fetch media using advanced discover, search, or trending
+  // Fetch media across TMDB (Video), Hardcover (Books & Audiobooks), Metron (Comics), and MangaUpdates (Manga)
   const fetchMedia = useCallback(
     async (pageToLoad = 1, isAppend = false) => {
-      if (!apiKey) return;
+      if (!effectiveCategory) {
+        setItems([]);
+        setIsLoading(false);
+        setIsRefreshing(false);
+        setIsFetchingNextPage(false);
+        return;
+      }
+
+      if (!isAppend && abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       const reqId = ++requestIdRef.current;
+
+      // Non-video providers are search-first: do not call APIs until the user types a query
+      if (!isVideoCategory) {
+        const cleanQuery = searchQuery.trim();
+        if (!cleanQuery) {
+          setItems([]);
+          setPage(1);
+          setTotalPages(1);
+          setErrorMessage(null);
+          setIsLoading(false);
+          setIsRefreshing(false);
+          setIsFetchingNextPage(false);
+          return;
+        }
+
+        if (isAppend) {
+          setIsFetchingNextPage(true);
+        } else {
+          setIsLoading(true);
+          setErrorMessage(null);
+        }
+
+        try {
+          let mapped: DiscoverMediaItem[] = [];
+          let nextTotalPages = 1;
+
+          if (effectiveCategory === 'book') {
+            if (!hardcoverApiToken) {
+              setItems([]);
+              return;
+            }
+            const res = await HardcoverService.searchBooks(
+              cleanQuery,
+              hardcoverApiToken,
+              pageToLoad,
+              20,
+              { excludeComics: true, signal: controller.signal }
+            );
+            mapped = res.items.map((book) => {
+              const authorsStr = book.authors.join(', ');
+              const seriesStr = book.series
+                ? book.series.position
+                  ? `${book.series.seriesName} #${book.series.position}`
+                  : book.series.seriesName
+                : '';
+              const subtitle = [authorsStr, seriesStr].filter(Boolean).join(' • ');
+              return {
+                id: book.id,
+                mediaType: 'book',
+                title: book.title,
+                subtitle: subtitle || undefined,
+                posterPath: book.coverUrl,
+                releaseYear: book.releaseYear ? String(book.releaseYear) : undefined,
+                voteAverage:
+                  typeof book.rating === 'number' && book.rating > 0
+                    ? Math.min(10, Number((book.rating * 2).toFixed(1)))
+                    : undefined,
+                genres: book.genres,
+                authors: book.authors,
+                totalPages: book.pages,
+                totalAudioSeconds: book.audioSeconds,
+                seriesName: book.series?.seriesName,
+                seriesPosition: book.series?.position ?? null,
+                seriesBooksCount: book.series?.booksCount ?? null,
+                externalUrl: book.slug ? `https://hardcover.app/books/${book.slug}` : undefined,
+              };
+            });
+            nextTotalPages = Math.max(1, Math.ceil((res.found || mapped.length) / 20));
+          } else if (effectiveCategory === 'audiobook') {
+            if (!hardcoverApiToken) {
+              setItems([]);
+              return;
+            }
+            const res = await HardcoverService.searchBooks(
+              cleanQuery,
+              hardcoverApiToken,
+              pageToLoad,
+              25,
+              { excludeComics: true, signal: controller.signal }
+            );
+            const audioMatches = res.items.filter(
+              (b) => b.hasAudiobook || (typeof b.audioSeconds === 'number' && b.audioSeconds > 0)
+            );
+            const sourceList = audioMatches.length > 0 ? audioMatches : res.items;
+            mapped = sourceList.map((book) => {
+              const authorsStr = book.authors.join(', ');
+              const durStr =
+                typeof book.audioSeconds === 'number' && book.audioSeconds > 0
+                  ? formatAudioDuration(book.audioSeconds)
+                  : null;
+              const subtitle = [authorsStr, durStr].filter(Boolean).join(' • ');
+              return {
+                id: book.id,
+                mediaType: 'audiobook',
+                title: book.title,
+                subtitle: subtitle || undefined,
+                posterPath: book.coverUrl,
+                releaseYear: book.releaseYear ? String(book.releaseYear) : undefined,
+                voteAverage:
+                  typeof book.rating === 'number' && book.rating > 0
+                    ? Math.min(10, Number((book.rating * 2).toFixed(1)))
+                    : undefined,
+                genres: book.genres,
+                authors: book.authors,
+                totalAudioSeconds: book.audioSeconds,
+                seriesName: book.series?.seriesName,
+                seriesPosition: book.series?.position ?? null,
+                seriesBooksCount: book.series?.booksCount ?? null,
+                externalUrl: book.slug ? `https://hardcover.app/books/${book.slug}` : undefined,
+              };
+            });
+            nextTotalPages = Math.max(1, Math.ceil((res.found || sourceList.length) / 25));
+          } else if (effectiveCategory === 'comic') {
+            if (!metronApiToken) {
+              setItems([]);
+              return;
+            }
+            const res = await MetronService.searchSeries(
+              cleanQuery,
+              metronApiToken,
+              pageToLoad,
+              controller.signal
+            );
+            mapped = res.results.map((series) => {
+              const volPart = series.volume && series.volume > 1 ? `Vol. ${series.volume}` : null;
+              const subtitle = [series.publisher?.name, volPart, series.series_type?.name]
+                .filter(Boolean)
+                .join(' • ');
+              return {
+                id: series.id,
+                mediaType: 'comic',
+                title: series.series,
+                subtitle: subtitle || undefined,
+                posterPath: null,
+                releaseYear: series.year_began ? String(series.year_began) : undefined,
+                publisher: series.publisher?.name,
+                totalIssues: series.issue_count ?? null,
+                comicVolume: series.volume ?? null,
+                comicCategory: detectSeriesCategory(series.series_type?.name),
+                externalUrl: `https://metron.cloud/series/${series.id}/`,
+              };
+            });
+            nextTotalPages = res.next ? pageToLoad + 1 : pageToLoad;
+          } else if (effectiveCategory === 'manga') {
+            if (!mangaUpdatesEnabled) {
+              setItems([]);
+              return;
+            }
+            const res = await MangaUpdatesService.searchSeries(cleanQuery, {
+              page: pageToLoad,
+              perPage: 25,
+              excludeNovels: true,
+              signal: controller.signal,
+            });
+            mapped = res.items.map((m) => {
+              const subtitle = [m.type, m.genres.slice(0, 2).join(', ')].filter(Boolean).join(' • ');
+              return {
+                id: m.id,
+                mediaType: 'manga',
+                title: m.title,
+                subtitle: subtitle || undefined,
+                posterPath: m.coverUrl,
+                releaseYear: m.year || undefined,
+                voteAverage: m.bayesianRating ?? undefined,
+                overview: m.description,
+                genres: m.genres,
+                totalChapters: m.latestChapter,
+                mangaType: m.type,
+                externalUrl: m.url,
+              };
+            });
+            nextTotalPages = Math.max(1, Math.ceil(res.totalHits / res.perPage));
+          }
+
+          if (reqId !== requestIdRef.current) return;
+          setItems((prev) => (isAppend ? [...prev, ...mapped] : mapped));
+          setPage(pageToLoad);
+          setTotalPages(nextTotalPages);
+        } catch (e: unknown) {
+          if (reqId !== requestIdRef.current) return;
+          const err = e as Error;
+          if (err?.name === 'AbortError' || err?.message === 'Aborted') return;
+          setErrorMessage(err.message || 'Failed to search catalog.');
+        } finally {
+          if (reqId === requestIdRef.current) {
+            setIsLoading(false);
+            setIsRefreshing(false);
+            setIsFetchingNextPage(false);
+          }
+        }
+        return;
+      }
+
+      if (!apiKey) {
+        setItems([]);
+        setIsLoading(false);
+        setIsRefreshing(false);
+        setIsFetchingNextPage(false);
+        return;
+      }
 
       if (isAppend) {
         setIsFetchingNextPage(true);
@@ -317,7 +592,12 @@ export default function DiscoverScreen() {
       }
     },
     [
+      effectiveCategory,
+      isVideoCategory,
       apiKey,
+      hardcoverApiToken,
+      metronApiToken,
+      mangaUpdatesEnabled,
       activeDiscoverFilter,
       activeFilterCount,
       selectedRegion,
@@ -328,15 +608,17 @@ export default function DiscoverScreen() {
     ]
   );
 
-  // Reload on query / filter / tab changes with debounce
+  // Reload on category / query / filter / tab changes with debounce
   useEffect(() => {
     let isMounted = true;
-    if (!apiKey) return;
+    if (!effectiveCategory) {
+      return;
+    }
 
     if (searchQuery.trim()) {
       const timer = setTimeout(() => {
         if (isMounted) fetchMedia(1, false);
-      }, 400);
+      }, 420);
       return () => {
         isMounted = false;
         clearTimeout(timer);
@@ -351,18 +633,27 @@ export default function DiscoverScreen() {
       isMounted = false;
       clearTimeout(timer);
     };
-  }, [searchQuery, feedTab, multiFilter, activeDiscoverFilter, apiKey, fetchMedia]);
+  }, [effectiveCategory, searchQuery, feedTab, multiFilter, activeDiscoverFilter, fetchMedia]);
 
   const handleRefresh = () => {
+    if (!effectiveCategory || (!isVideoCategory && !searchQuery.trim())) {
+      setIsRefreshing(false);
+      return;
+    }
     setIsRefreshing(true);
     fetchMedia(1, false);
   };
 
   const handleLoadMore = () => {
+    if (isLoading || isFetchingNextPage || page >= totalPages) {
+      return;
+    }
+    if (!isVideoCategory) {
+      if (!searchQuery.trim()) return;
+      fetchMedia(page + 1, true);
+      return;
+    }
     if (
-      isLoading ||
-      isFetchingNextPage ||
-      page >= totalPages ||
       searchQuery.trim() ||
       (!activeDiscoverFilter && activeFilterCount === 0 && feedTab === 'trending')
     ) {
@@ -371,9 +662,15 @@ export default function DiscoverScreen() {
     fetchMedia(page + 1, true);
   };
 
-  const handleFormatChange = (mediaType: 'all' | 'movie' | 'tv') => {
+  const handleCategoryChange = (cat: DiscoverCategory) => {
     triggerHaptic('selection');
-    setMultiFilter((prev) => ({ ...prev, mediaType }));
+    setSelectedCategory(cat);
+    if (cat === 'all_video' || cat === 'movie' || cat === 'tv') {
+      const tmdbFormat: 'all' | TmdbMediaType = cat === 'all_video' ? 'all' : cat;
+      setMultiFilter((prev) => ({ ...prev, mediaType: tmdbFormat }));
+    } else if (activeDiscoverFilter) {
+      setActiveDiscoverFilter(null);
+    }
   };
 
   const handleTimingChange = (releaseWindow: DiscoverReleaseWindow) => {
@@ -431,7 +728,7 @@ export default function DiscoverScreen() {
     Keyboard.dismiss();
   };
 
-  const handleOpenTrackModal = (item: TMDBMediaItem) => {
+  const handleOpenTrackModal = (item: TMDBMediaItem | DiscoverMediaItem) => {
     setActiveItem(item);
     setModalVisible(true);
   };
@@ -491,9 +788,57 @@ export default function DiscoverScreen() {
         activeItem.id,
         'status' in activeItem
           ? (activeItem as TrackedItem).mediaType
+          : 'mediaType' in activeItem
+          ? (activeItem as DiscoverMediaItem).mediaType
           : ((activeItem as TMDBMediaItem).media_type || 'movie')
       )
     : undefined;
+
+  const searchPlaceholder = useMemo(() => {
+    switch (effectiveCategory) {
+      case 'book':
+        return 'Search books or authors...';
+      case 'audiobook':
+        return 'Search audiobooks or authors...';
+      case 'comic':
+        return 'Search comic series...';
+      case 'manga':
+        return 'Search manga, manhwa, manhua...';
+      default:
+        return 'Search anime, movies, series...';
+    }
+  }, [effectiveCategory]);
+
+  const emptyNonVideoPrompt = useMemo(() => {
+    switch (effectiveCategory) {
+      case 'book':
+        return {
+          icon: MEDIA_TYPE_META.book.iconName,
+          title: 'Search Books on Hardcover',
+          sub: 'Type a book title or author name above to search.',
+        };
+      case 'audiobook':
+        return {
+          icon: MEDIA_TYPE_META.audiobook.iconName,
+          title: 'Search Audiobooks on Hardcover',
+          sub: 'Type a title or author above to search audiobook editions.',
+        };
+      case 'comic':
+        return {
+          icon: MEDIA_TYPE_META.comic.iconName,
+          title: 'Search Comics on Metron',
+          sub: 'Type a comic series name above to search Metron.',
+        };
+      case 'manga':
+        return {
+          icon: MEDIA_TYPE_META.manga.iconName,
+          title: 'Search Manga on MangaUpdates',
+          sub: 'Type a manga, manhwa, or manhua title above to search.',
+        };
+      default:
+        return null;
+    }
+  }, [effectiveCategory]);
 
   const getReleaseWindowLabel = (w: string) => {
     switch (w) {
@@ -543,7 +888,7 @@ export default function DiscoverScreen() {
             <Ionicons name="search" size={18} color={colors.textSecondary} />
             <TextInput
               style={[styles.searchInput, { color: colors.text }]}
-              placeholder="Search anime, movies, series..."
+              placeholder={searchPlaceholder}
               placeholderTextColor={colors.textMuted}
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -557,49 +902,53 @@ export default function DiscoverScreen() {
             )}
           </View>
 
-          {/* Roulette Trigger Button */}
-          <Pressable
-            style={[
-              styles.rouletteTriggerBtn,
-              { backgroundColor: colors.card, borderColor: colors.cardBorder },
-            ]}
-            onPress={() => {
-              triggerHaptic('impact');
-              setRouletteVisible(true);
-            }}
-            accessibilityLabel="What should I watch next roulette">
-            <Ionicons name="dice-outline" size={18} color={colors.primary} />
-          </Pressable>
+          {isVideoCategory && (
+            <>
+              {/* Roulette Trigger Button */}
+              <Pressable
+                style={[
+                  styles.rouletteTriggerBtn,
+                  { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                ]}
+                onPress={() => {
+                  triggerHaptic('impact');
+                  setRouletteVisible(true);
+                }}
+                accessibilityLabel="What should I watch next roulette">
+                <Ionicons name="dice-outline" size={18} color={colors.primary} />
+              </Pressable>
 
-          {/* Filter Modal Trigger Button */}
-          <Pressable
-            style={[
-              styles.filterTriggerBtn,
-              { backgroundColor: colors.card, borderColor: colors.cardBorder },
-              activeFilterCount > 0 && {
-                backgroundColor: colors.primaryBg,
-                borderColor: colors.primary,
-              },
-            ]}
-            onPress={() => {
-              triggerHaptic('selection');
-              setFilterModalVisible(true);
-            }}>
-            <Ionicons
-              name={activeFilterCount > 0 ? 'filter' : 'filter-outline'}
-              size={18}
-              color={activeFilterCount > 0 ? colors.primary : colors.textSecondary}
-            />
-            {activeFilterCount > 0 && (
-              <View style={[styles.filterTriggerBadge, { backgroundColor: colors.primary }]}>
-                <Text style={styles.filterTriggerBadgeText}>{activeFilterCount}</Text>
-              </View>
-            )}
-          </Pressable>
+              {/* Filter Modal Trigger Button */}
+              <Pressable
+                style={[
+                  styles.filterTriggerBtn,
+                  { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                  activeFilterCount > 0 && {
+                    backgroundColor: colors.primaryBg,
+                    borderColor: colors.primary,
+                  },
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  setFilterModalVisible(true);
+                }}>
+                <Ionicons
+                  name={activeFilterCount > 0 ? 'filter' : 'filter-outline'}
+                  size={18}
+                  color={activeFilterCount > 0 ? colors.primary : colors.textSecondary}
+                />
+                {activeFilterCount > 0 && (
+                  <View style={[styles.filterTriggerBadge, { backgroundColor: colors.primary }]}>
+                    <Text style={styles.filterTriggerBadgeText}>{activeFilterCount}</Text>
+                  </View>
+                )}
+              </Pressable>
+            </>
+          )}
         </View>
 
         {/* Discover Feed Tabs: Trending Now (left, default) vs Upcoming Drops (right) */}
-        {!isSearchOrFilterActive && (
+        {isVideoCategory && !isSearchOrFilterActive && (
           <View style={styles.feedTabsRow}>
             <Pressable
               style={[
@@ -659,40 +1008,44 @@ export default function DiscoverScreen() {
           </View>
         )}
 
-        {/* Media Format Selector: All / Movies / TV */}
-        <View style={styles.formatRow}>
-          {(
-            [
-              { id: 'all', label: 'All' },
-              { id: 'movie', label: 'Movies' },
-              { id: 'tv', label: 'TV Shows' },
-            ] as const
-          ).map((filter) => {
-            const isSelected = multiFilter.mediaType === filter.id;
-            return (
-              <Pressable
-                key={filter.id}
-                style={[
-                  styles.formatPill,
-                  { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                  isSelected && { backgroundColor: colors.primaryBg, borderColor: colors.primary },
-                ]}
-                onPress={() => handleFormatChange(filter.id)}>
-                <Text
+        {/* Dynamic Category Selector (only shows configured/enabled providers) */}
+        {availableCategories.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.formatScrollRow}>
+            {availableCategories.map((cat) => {
+              const isSelected = effectiveCategory === cat.id;
+              return (
+                <Pressable
+                  key={cat.id}
                   style={[
-                    styles.formatPillText,
-                    { color: isSelected ? colors.primary : colors.textSecondary, fontSize: 12 * textScale },
-                    isSelected && { fontWeight: '700' },
-                  ]}>
-                  {filter.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+                    styles.formatScrollPill,
+                    { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                    isSelected && { backgroundColor: colors.primaryBg, borderColor: colors.primary },
+                  ]}
+                  onPress={() => handleCategoryChange(cat.id)}>
+                  <Ionicons
+                    name={cat.icon}
+                    size={13 * textScale}
+                    color={isSelected ? colors.primary : colors.textSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.formatPillText,
+                      { color: isSelected ? colors.primary : colors.textSecondary, fontSize: 12 * textScale },
+                      isSelected && { fontWeight: '700' },
+                    ]}>
+                    {cat.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
 
         {/* Upcoming Drops Timing Sub-Bar (only in Upcoming feed when not searching/filtering) */}
-        {!isSearchOrFilterActive && feedTab === 'upcoming' && (
+        {isVideoCategory && !isSearchOrFilterActive && feedTab === 'upcoming' && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -728,7 +1081,7 @@ export default function DiscoverScreen() {
         )}
 
         {/* Streaming Providers Quick Bar */}
-        {!isSearchOrFilterActive && feedTab === 'upcoming' && (
+        {isVideoCategory && !isSearchOrFilterActive && feedTab === 'upcoming' && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -826,7 +1179,7 @@ export default function DiscoverScreen() {
         )}
 
         {/* Active Custom Filter Chips Bar */}
-        {activeFilterCount > 0 && (
+        {isVideoCategory && activeFilterCount > 0 && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -990,7 +1343,7 @@ export default function DiscoverScreen() {
         )}
 
         {/* Entity Filter Banner from external sheets */}
-        {activeDiscoverFilter && (
+        {isVideoCategory && activeDiscoverFilter && (
           <View style={styles.activeFilterBanner}>
             <View style={styles.activeFilterBadge}>
               {activeDiscoverFilter.type === 'country' ? (
@@ -1035,14 +1388,14 @@ export default function DiscoverScreen() {
         )}
       </View>
 
-      {/* No API Key Notice */}
-      {!apiKey && !isLoadingStorage && (
+      {/* No Provider Configured Notice */}
+      {!hasAnyConfiguredProvider && !isLoadingStorage && (
         <View style={styles.noApiKeyCard}>
           <Ionicons name="key-outline" size={28} color="#38bdf8" />
           <View style={styles.noApiKeyContent}>
-            <Text style={styles.noApiKeyTitle}>TMDB API Key Required</Text>
+            <Text style={styles.noApiKeyTitle}>No Data Sources Enabled</Text>
             <Text style={styles.noApiKeySub}>
-              To search and discover streaming drops, enter your free TMDB API key in Settings.
+              Add an API key (TMDB, Hardcover, Metron) or enable MangaUpdates in Settings to search and discover media.
             </Text>
           </View>
           <Pressable style={styles.settingsNavBtn} onPress={() => router.push('/settings')}>
@@ -1085,9 +1438,12 @@ export default function DiscoverScreen() {
           columnWrapperStyle={numColumns > 1 ? styles.columnWrapper : undefined}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          keyExtractor={(item) => `${item.media_type || 'm'}-${item.id}`}
+          keyExtractor={(item) =>
+            `${'mediaType' in item ? item.mediaType : (item.media_type || 'm')}-${item.id}`
+          }
           renderItem={({ item }) => {
-            const mediaType: MediaType = item.media_type || 'movie';
+            const mediaType: MediaType =
+              'mediaType' in item ? item.mediaType : (item.media_type || 'movie');
             const trackedRecord = getTrackedStatus(item.id, mediaType);
             return (
               <MediaCard
@@ -1095,7 +1451,11 @@ export default function DiscoverScreen() {
                 trackedRecord={trackedRecord}
                 onPress={() => handleOpenTrackModal(item)}
                 onQuickTrack={() => handleOpenTrackModal(item)}
-                onSetReminder={() => handleOpenReminderModal(item)}
+                onSetReminder={
+                  isTmdbMediaType(mediaType)
+                    ? () => handleOpenReminderModal(item as TMDBMediaItem)
+                    : undefined
+                }
                 style={numColumns > 1 ? styles.gridCard : undefined}
               />
             );
@@ -1113,16 +1473,16 @@ export default function DiscoverScreen() {
             />
           }
           ListHeaderComponent={
-            apiKey && items.length > 0 ? (
+            effectiveCategory !== null && items.length > 0 ? (
               <View style={styles.listHeader}>
                 <Text style={[styles.listHeaderTitle, { color: colors.text, fontSize: 13 * headerScale }]}>
-                  {activeDiscoverFilter
+                  {activeDiscoverFilter && isVideoCategory
                     ? `Filtered by ${activeDiscoverFilter.name} (${items.length})`
-                    : searchQuery.trim() && activeFilterCount > 0
+                    : searchQuery.trim() && isVideoCategory && activeFilterCount > 0
                     ? `Filtered results for "${searchQuery.trim()}" (${items.length})`
                     : searchQuery.trim()
                     ? `Results for "${searchQuery.trim()}" (${items.length})`
-                    : activeFilterCount > 0
+                    : isVideoCategory && activeFilterCount > 0
                     ? `Filtered Results (${items.length})`
                     : feedTab === 'trending'
                     ? `Trending Today (${items.length})`
@@ -1144,27 +1504,35 @@ export default function DiscoverScreen() {
             ) : null
           }
           ListEmptyComponent={
-            apiKey ? (
-              <View style={styles.emptyContainer}>
-                <Ionicons name="search-outline" size={48} color={colors.textMuted} />
-                <Text style={[styles.emptyTitle, { color: colors.text }]}>No titles found</Text>
-                <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
-                  {searchQuery.trim() || hasActiveCustomFilters || activeDiscoverFilter
-                    ? 'Try clearing or adjusting your search query or filters'
-                    : 'Pull down to refresh'}
-                </Text>
-                {(hasActiveCustomFilters || searchQuery.trim().length > 0 || activeDiscoverFilter !== null) && (
-                  <Pressable
-                    style={[styles.emptyResetBtn, { backgroundColor: colors.primary }]}
-                    onPress={() => {
-                      setMultiFilter(DEFAULT_MULTI_DISCOVER_FILTER);
-                      setSearchQuery('');
-                      setActiveDiscoverFilter(null);
-                    }}>
-                    <Text style={styles.emptyResetBtnText}>Reset Filters</Text>
-                  </Pressable>
-                )}
-              </View>
+            hasAnyConfiguredProvider ? (
+              !isVideoCategory && !searchQuery.trim() && emptyNonVideoPrompt ? (
+                <View style={styles.emptyContainer}>
+                  <Ionicons name={emptyNonVideoPrompt.icon} size={48} color={colors.textMuted} />
+                  <Text style={[styles.emptyTitle, { color: colors.text }]}>{emptyNonVideoPrompt.title}</Text>
+                  <Text style={[styles.emptySub, { color: colors.textSecondary }]}>{emptyNonVideoPrompt.sub}</Text>
+                </View>
+              ) : (
+                <View style={styles.emptyContainer}>
+                  <Ionicons name="search-outline" size={48} color={colors.textMuted} />
+                  <Text style={[styles.emptyTitle, { color: colors.text }]}>No titles found</Text>
+                  <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+                    {searchQuery.trim() || (isVideoCategory && (hasActiveCustomFilters || activeDiscoverFilter))
+                      ? 'Try clearing or adjusting your search query or filters'
+                      : 'Pull down to refresh'}
+                  </Text>
+                  {(searchQuery.trim().length > 0 || (isVideoCategory && (hasActiveCustomFilters || activeDiscoverFilter !== null))) && (
+                    <Pressable
+                      style={[styles.emptyResetBtn, { backgroundColor: colors.primary }]}
+                      onPress={() => {
+                        setMultiFilter(DEFAULT_MULTI_DISCOVER_FILTER);
+                        setSearchQuery('');
+                        setActiveDiscoverFilter(null);
+                      }}>
+                      <Text style={styles.emptyResetBtnText}>Reset Filters</Text>
+                    </Pressable>
+                  )}
+                </View>
+              )
             ) : null
           }
         />
@@ -1317,16 +1685,18 @@ const styles = StyleSheet.create({
   feedTabTextActive: {
     fontWeight: '800',
   },
-  formatRow: {
+  formatScrollRow: {
     flexDirection: 'row',
     gap: 6,
+    paddingVertical: 1,
   },
-  formatPill: {
-    flex: 1,
+  formatScrollPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
     borderWidth: 1,
   },
   formatPillText: {

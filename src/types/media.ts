@@ -164,6 +164,35 @@ export interface TMDBMediaItem {
   origin_country?: string[];
 }
 
+export interface DiscoverMediaItem {
+  id: number;
+  mediaType: MediaType;
+  title: string;
+  subtitle?: string;
+  posterPath: string | null;
+  releaseYear?: string;
+  releaseDate?: string;
+  voteAverage?: number;
+  overview?: string;
+  genres?: string[];
+  authors?: string[];
+  narrators?: string[];
+  totalPages?: number | null;
+  totalAudioSeconds?: number | null;
+  seriesName?: string;
+  seriesPosition?: number | null;
+  seriesBooksCount?: number | null;
+  publisher?: string;
+  comicCategory?: 'single_issue' | 'collected' | 'one_shot';
+  totalIssues?: number | null;
+  comicVolume?: number | null;
+  totalChapters?: number | null;
+  totalVolumes?: number | null;
+  mangaType?: string;
+  mangaStatus?: string;
+  externalUrl?: string;
+}
+
 export interface TrackedItem {
   id: number;
   mediaType: MediaType;

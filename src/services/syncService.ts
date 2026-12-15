@@ -329,7 +329,7 @@ export function buildSyncManifestPayload(
   return {
     app: 'BingeLog',
     kind: 'manifest',
-    version: '0.41.0',
+    version: '0.42.0',
     timestamp: new Date().toISOString(),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
@@ -350,7 +350,7 @@ export function buildSyncPayload(
 ): SyncPayload {
   return {
     app: 'BingeLog',
-    version: '0.41.0',
+    version: '0.42.0',
     timestamp: new Date().toISOString(),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
@@ -940,7 +940,7 @@ export function decompressQrPayload(compressedStr: string): SyncPayload | null {
 
       return {
         app: 'BingeLog',
-        version: '0.41.0',
+        version: '0.42.0',
         timestamp: raw.t || new Date().toISOString(),
         deviceLabel: raw.d,
         itemCount: trackedItems.length,

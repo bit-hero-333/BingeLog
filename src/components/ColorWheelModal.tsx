@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
@@ -9,6 +9,8 @@ import {
   KeyboardAvoidingView,
   ScrollView,
   Platform,
+  Keyboard,
+  useWindowDimensions,
   GestureResponderEvent,
 } from 'react-native';
 import Svg, {
@@ -229,6 +231,29 @@ function ColorWheelModalContent({
 }) {
   const { colors } = useAppTheme();
   const { triggerHaptic } = useMedia();
+  const { height: windowHeight } = useWindowDimensions();
+  const scrollViewRef = useRef<ScrollView>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      (e) => setKeyboardHeight(e.endCoordinates.height)
+    );
+    const hideSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => setKeyboardHeight(0)
+    );
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const sheetMaxHeight =
+    keyboardHeight > 0
+      ? Math.max(220, windowHeight - keyboardHeight - 40)
+      : Math.round(windowHeight * 0.88);
 
   const initialHex = normalizeHexInput(initialColor) || '#a855f7';
   const initialHsv = hexToHsv(initialHex);
@@ -316,11 +341,25 @@ function ColorWheelModalContent({
 
   return (
       <KeyboardAvoidingView
-        style={styles.overlay}
+        style={[
+          styles.overlay,
+          keyboardHeight > 0 && {
+            justifyContent: 'flex-end',
+            paddingBottom: keyboardHeight + 12,
+          },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={styles.backdrop} onPress={onClose} />
 
-        <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.cardBorder,
+              maxHeight: sheetMaxHeight,
+            },
+          ]}>
           <View style={[styles.header, { borderBottomColor: colors.divider }]}>
             <Text style={[styles.headerTitle, { color: colors.text }]}>Pick Accent Color</Text>
             <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn}>
@@ -329,9 +368,11 @@ function ColorWheelModalContent({
           </View>
 
           <ScrollView
+            ref={scrollViewRef}
             contentContainerStyle={styles.bodyContent}
             keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}>
+            nestedScrollEnabled={true}
+            showsVerticalScrollIndicator={keyboardHeight > 0}>
             {/* Circular Color Wheel */}
             <View style={styles.wheelSection}>
               <View
@@ -481,6 +522,11 @@ function ColorWheelModalContent({
                     style={[styles.hexInput, { color: colors.text }]}
                     value={hexText}
                     onChangeText={handleHexChange}
+                    onFocus={() => {
+                      setTimeout(() => {
+                        scrollViewRef.current?.scrollToEnd({ animated: true });
+                      }, 150);
+                    }}
                     placeholder="#A855F7"
                     placeholderTextColor={colors.textMuted}
                     autoCapitalize="characters"
