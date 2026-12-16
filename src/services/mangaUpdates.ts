@@ -875,6 +875,8 @@ export const MangaUpdatesService = {
       page?: number;
       perPage?: number;
       excludeNovels?: boolean;
+      excludeGenres?: string[];
+      filterTypes?: string[];
       signal?: AbortSignal;
       lane?: MangaUpdatesPriorityLane;
     }
@@ -883,12 +885,15 @@ export const MangaUpdatesService = {
     const page = options?.page ?? 1;
     const perPage = options?.perPage ?? 25;
     const excludeNovels = options?.excludeNovels ?? true;
+    const excludeGenres = [...(options?.excludeGenres || [])].sort();
+    const filterTypes = [...(options?.filterTypes || [])].sort();
 
     if (!cleanQuery) {
       return { items: [], totalHits: 0, page, perPage };
     }
 
-    const cacheKey = `mu_search_${cleanQuery.toLowerCase()}_p${page}_n${perPage}_${excludeNovels ? 'no_novel' : 'all'}`;
+    const filterSuffix = `${excludeGenres.length ? `_eg_${excludeGenres.join(',')}` : ''}${filterTypes.length ? `_ft_${filterTypes.join(',')}` : ''}`;
+    const cacheKey = `mu_search_${cleanQuery.toLowerCase()}_p${page}_n${perPage}_${excludeNovels ? 'no_novel' : 'all'}${filterSuffix}`;
     const cached = await readCacheEnvelope<MangaUpdatesSearchResult>(cacheKey);
     if (cached) {
       return cached.data;
@@ -903,7 +908,13 @@ export const MangaUpdatesService = {
       cacheKey,
       endpoint: '/series/search',
       method: 'POST',
-      body: { search: cleanQuery, page, perpage: perPage },
+      body: {
+        search: cleanQuery,
+        page,
+        perpage: perPage,
+        ...(excludeGenres.length > 0 ? { exclude_genre: excludeGenres } : {}),
+        ...(filterTypes.length > 0 ? { filter_types: filterTypes } : {}),
+      },
       lane: options?.lane || 'interactive',
       signal: options?.signal,
     });
@@ -1156,7 +1167,13 @@ export const MangaUpdatesService = {
    */
   async searchByGenre(
     genre: string,
-    options?: { page?: number; perPage?: number; signal?: AbortSignal }
+    options?: {
+      page?: number;
+      perPage?: number;
+      excludeGenres?: string[];
+      filterTypes?: string[];
+      signal?: AbortSignal;
+    }
   ): Promise<MangaUpdatesSearchResult> {
     const cleanGenre = genre.trim();
     const page = options?.page ?? 1;
@@ -1165,7 +1182,13 @@ export const MangaUpdatesService = {
       return { items: [], totalHits: 0, page, perPage };
     }
 
-    const cacheKey = `mu_genre_${cleanGenre.toLowerCase()}_p${page}_n${perPage}`;
+    const excludeGenres = (options?.excludeGenres || [])
+      .filter((g) => g.toLowerCase() !== cleanGenre.toLowerCase())
+      .sort();
+    const filterTypes = [...(options?.filterTypes || [])].sort();
+    const filterSuffix = `${excludeGenres.length ? `_eg_${excludeGenres.join(',')}` : ''}${filterTypes.length ? `_ft_${filterTypes.join(',')}` : ''}`;
+
+    const cacheKey = `mu_genre_${cleanGenre.toLowerCase()}_p${page}_n${perPage}${filterSuffix}`;
     const cached = await readCacheEnvelope<MangaUpdatesSearchResult>(cacheKey);
     if (cached) {
       return cached.data;
@@ -1180,7 +1203,14 @@ export const MangaUpdatesService = {
       cacheKey,
       endpoint: '/series/search',
       method: 'POST',
-      body: { included_genres: [cleanGenre], page, perpage: perPage, stype: 'title' },
+      body: {
+        included_genres: [cleanGenre],
+        page,
+        perpage: perPage,
+        stype: 'title',
+        ...(excludeGenres.length > 0 ? { exclude_genre: excludeGenres } : {}),
+        ...(filterTypes.length > 0 ? { filter_types: filterTypes } : {}),
+      },
       lane: 'interactive',
       signal: options?.signal,
     });
@@ -1213,7 +1243,13 @@ export const MangaUpdatesService = {
    */
   async searchByType(
     mangaType: string,
-    options?: { page?: number; perPage?: number; signal?: AbortSignal }
+    options?: {
+      page?: number;
+      perPage?: number;
+      excludeGenres?: string[];
+      filterTypes?: string[];
+      signal?: AbortSignal;
+    }
   ): Promise<MangaUpdatesSearchResult> {
     const cleanType = mangaType.trim();
     const page = options?.page ?? 1;
@@ -1222,7 +1258,13 @@ export const MangaUpdatesService = {
       return { items: [], totalHits: 0, page, perPage };
     }
 
-    const cacheKey = `mu_type_${cleanType.toLowerCase()}_p${page}_n${perPage}`;
+    const excludeGenres = [...(options?.excludeGenres || [])].sort();
+    const filterTypes = (options?.filterTypes || [])
+      .filter((t) => t.toLowerCase() !== cleanType.toLowerCase())
+      .sort();
+    const filterSuffix = `${excludeGenres.length ? `_eg_${excludeGenres.join(',')}` : ''}${filterTypes.length ? `_ft_${filterTypes.join(',')}` : ''}`;
+
+    const cacheKey = `mu_type_${cleanType.toLowerCase()}_p${page}_n${perPage}${filterSuffix}`;
     const cached = await readCacheEnvelope<MangaUpdatesSearchResult>(cacheKey);
     if (cached) {
       return cached.data;
@@ -1237,7 +1279,13 @@ export const MangaUpdatesService = {
       cacheKey,
       endpoint: '/series/search',
       method: 'POST',
-      body: { type: [cleanType], page, perpage: perPage },
+      body: {
+        type: [cleanType],
+        page,
+        perpage: perPage,
+        ...(excludeGenres.length > 0 ? { exclude_genre: excludeGenres } : {}),
+        ...(filterTypes.length > 0 ? { filter_types: filterTypes } : {}),
+      },
       lane: 'interactive',
       signal: options?.signal,
     });

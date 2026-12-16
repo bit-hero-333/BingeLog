@@ -2,7 +2,7 @@
   "expo": {
     "name": "BingeLog",
     "slug": "PersonalMediaTracker",
-    "version": "0.45.0",
+    "version": "0.46.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "bingelog",
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.enes.personalmediatracker",
-      "versionCode": 86,
+      "versionCode": 87,
       "permissions": [
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.SCHEDULE_EXACT_ALARM",
@@ -44,12 +44,12 @@
         }
       ],
       "expo-sharing",
-      [
-        "expo-camera",
-        {
-          "cameraPermission": "Allow BingeLog to use your camera to scan sync QR codes from your other devices."
-        }
-      ],
+        [
+          "expo-camera",
+          {
+            "cameraPermission": "Allow BingeLog to use your camera to scan sync QR codes and media barcodes."
+          }
+        ],
       [
         "expo-notifications",
         {

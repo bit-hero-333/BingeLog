@@ -1419,4 +1419,57 @@ export const MetronService = {
     }
     return res.data;
   },
+
+  /**
+   * Look up comic series by issue ISBN or UPC barcode.
+   */
+  async searchByIsbnOrUpc(
+    code: string,
+    kind: 'isbn13' | 'isbn10' | 'upc',
+    token: string,
+    signal?: AbortSignal
+  ): Promise<(MetronBaseSeries & { coverUrl?: string | null })[]> {
+    const cleanCode = code.replace(/[\s-]+/g, '').toUpperCase();
+    const trimmedToken = token.trim();
+    if (!cleanCode || !trimmedToken) return [];
+
+    const queryByParam = async (paramName: 'isbn' | 'upc') => {
+      const res = await scheduler.executeCached<MetronPaginatedResponse<MetronBaseIssue>>({
+        path: 'issue/',
+        params: { [paramName]: cleanCode },
+        token: trimmedToken,
+        lane: 'interactive',
+        ttlMs: METRON_CACHE_TTL.SEARCH,
+        skipCacheWhenEmpty: true,
+        signal,
+      });
+      if (res.status < 200 || res.status >= 300 || !Array.isArray(res.data?.results)) {
+        return [];
+      }
+      return res.data.results;
+    };
+
+    let issues = await queryByParam(kind === 'upc' ? 'upc' : 'isbn');
+    if (issues.length === 0 && kind === 'isbn13') {
+      issues = await queryByParam('upc');
+    } else if (issues.length === 0 && kind === 'upc') {
+      issues = await queryByParam('isbn');
+    }
+
+    const bySeries = new Map<number, MetronBaseSeries & { coverUrl?: string | null }>();
+    for (const issue of issues) {
+      if (!issue.series?.id) continue;
+      if (!bySeries.has(issue.series.id)) {
+        bySeries.set(issue.series.id, {
+          id: issue.series.id,
+          series: issue.series.name,
+          volume: issue.series.volume,
+          year_began: issue.series.year_began ?? null,
+          coverUrl: issue.image || null,
+        });
+      }
+    }
+
+    return Array.from(bySeries.values());
+  },
 };

@@ -387,14 +387,15 @@ export const TMDBService = {
   async searchMulti(
     query: string,
     apiKey: string,
-    page: number = 1
+    page: number = 1,
+    includeAdult: boolean = false
   ): Promise<TMDBMediaItem[]> {
     if (!query.trim()) return [];
 
     const data = await this.request<TMDBResponse<TMDBMediaItem>>('/search/multi', apiKey, {
       query: query.trim(),
       page,
-      include_adult: 'false',
+      include_adult: includeAdult ? 'true' : 'false',
     });
 
     return (data.results || []).filter(
@@ -406,7 +407,8 @@ export const TMDBService = {
     query: string,
     type: TmdbMediaType,
     apiKey: string,
-    page: number = 1
+    page: number = 1,
+    includeAdult: boolean = false
   ): Promise<TMDBMediaItem[]> {
     if (!query.trim()) return [];
 
@@ -414,7 +416,7 @@ export const TMDBService = {
     const data = await this.request<TMDBResponse<TMDBMediaItem>>(endpoint, apiKey, {
       query: query.trim(),
       page,
-      include_adult: 'false',
+      include_adult: includeAdult ? 'true' : 'false',
     });
 
     return (data.results || []).map((item) => ({
@@ -1187,7 +1189,7 @@ export const TMDBService = {
     page = 1,
     userRegion = 'US',
     userSubscribedProviders: number[] = [],
-    options: { upcomingOnly?: boolean } = {}
+    options: { upcomingOnly?: boolean; includeAdult?: boolean } = {}
   ): Promise<{ results: TMDBMediaItem[]; totalPages: number }> {
     if (!apiKey) {
       return { results: [], totalPages: 0 };
@@ -1213,6 +1215,7 @@ export const TMDBService = {
       const buildParams = (isTv: boolean): Record<string, string | number> => {
         const params: Record<string, string | number> = {
           page,
+          include_adult: options.includeAdult ? 'true' : 'false',
         };
 
         // Sort by
@@ -1392,7 +1395,8 @@ export const TMDBService = {
     filter: MultiDiscoverFilter,
     apiKey: string,
     userRegion = 'US',
-    userSubscribedProviders: number[] = []
+    userSubscribedProviders: number[] = [],
+    includeAdult = false
   ): Promise<TMDBMediaItem[]> {
     const q = query.trim().toLowerCase();
     if (!q || !apiKey) return [];
@@ -1409,8 +1413,8 @@ export const TMDBService = {
         const peopleIds = filter.selectedPeople.map((p) => p.id);
         const searchPromise =
           filter.mediaType === 'all'
-            ? this.searchMulti(query, apiKey, 1)
-            : this.searchByType(query, filter.mediaType, apiKey, 1);
+            ? this.searchMulti(query, apiKey, 1, includeAdult)
+            : this.searchByType(query, filter.mediaType, apiKey, 1, includeAdult);
 
         const [peopleCredits, searchResults] = await Promise.all([
           this.fetchPeopleCredits(peopleIds, apiKey, filter.mediaType),
@@ -1441,7 +1445,7 @@ export const TMDBService = {
           1,
           userRegion,
           userSubscribedProviders,
-          { upcomingOnly: false }
+          { upcomingOnly: false, includeAdult }
         );
 
         const extraPagesCount = Math.min(page1.totalPages || 1, 3);
@@ -1452,6 +1456,7 @@ export const TMDBService = {
             extraPromises.push(
               this.advancedDiscover(filter, apiKey, p, userRegion, userSubscribedProviders, {
                 upcomingOnly: false,
+                includeAdult,
               })
             );
           }
@@ -1472,8 +1477,8 @@ export const TMDBService = {
       // Case C: Genre / Country / MinRating / ReleaseWindow / SortBy filters alongside search query
       const fetchSearchPage = (pageNum: number) =>
         filter.mediaType === 'all'
-          ? this.searchMulti(query, apiKey, pageNum)
-          : this.searchByType(query, filter.mediaType, apiKey, pageNum);
+          ? this.searchMulti(query, apiKey, pageNum, includeAdult)
+          : this.searchByType(query, filter.mediaType, apiKey, pageNum, includeAdult);
 
       const page1 = await fetchSearchPage(1);
       let combined = deduplicateMediaItems(page1).filter((item) =>

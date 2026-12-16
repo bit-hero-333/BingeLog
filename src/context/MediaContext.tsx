@@ -23,6 +23,9 @@ import {
   ItemReminderConfig,
   ProviderDisplayStrategy,
   StreamingRegionStrategy,
+  MaturityFilterLevel,
+  ReadingPlatformDisplayStrategy,
+  ReadingPlatformId,
 } from '@/types/media';
 import {
   InsightWidgetConfig,
@@ -147,6 +150,21 @@ interface MediaContextType {
   customStreamingRegion: string;
   setCustomStreamingRegion: (region: string) => Promise<boolean>;
 
+  // Reading & Book Platforms
+  readingPlatformsStrategy: ReadingPlatformDisplayStrategy;
+  setReadingPlatformsStrategy: (strategy: ReadingPlatformDisplayStrategy) => Promise<boolean>;
+  myReadingPlatforms: ReadingPlatformId[];
+  setMyReadingPlatforms: (platforms: ReadingPlatformId[]) => Promise<boolean>;
+  toggleReadingPlatform: (platformId: ReadingPlatformId) => Promise<boolean>;
+
+  // Content & Maturity Filtering (local only - birthdate never leaves device)
+  maturityFilterLevel: MaturityFilterLevel;
+  setMaturityFilterLevel: (level: MaturityFilterLevel) => Promise<boolean>;
+  hideDoujinshi: boolean;
+  setHideDoujinshi: (hide: boolean) => Promise<boolean>;
+  userBirthdate: string | null;
+  setUserBirthdate: (birthdate: string | null) => Promise<boolean>;
+
   // Active Discover filter
   activeDiscoverFilter: DiscoverFilter | null;
   setActiveDiscoverFilter: (filter: DiscoverFilter | null) => void;
@@ -202,6 +220,20 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
   const [mySubscribedProviders, setMySubscribedProvidersState] = useState<number[]>([]);
   const [streamingRegionStrategy, setStreamingRegionStrategyState] = useState<StreamingRegionStrategy>('match_region');
   const [customStreamingRegion, setCustomStreamingRegionState] = useState<string>('US');
+  const [readingPlatformsStrategy, setReadingPlatformsStrategyState] =
+    useState<ReadingPlatformDisplayStrategy>('all');
+  const [myReadingPlatforms, setMyReadingPlatformsState] = useState<ReadingPlatformId[]>([
+    'audible',
+    'amazon',
+    'kindle',
+    'apple_books',
+    'kobo',
+    'manga_plus',
+  ]);
+  const [maturityFilterLevel, setMaturityFilterLevelState] =
+    useState<MaturityFilterLevel>('hide_18');
+  const [hideDoujinshi, setHideDoujinshiState] = useState<boolean>(true);
+  const [userBirthdate, setUserBirthdateState] = useState<string | null>(null);
   const [insightsLayout, setInsightsLayoutState] = useState<InsightWidgetConfig[]>(DEFAULT_INSIGHTS_LAYOUT);
   const [isLoadingStorage, setIsLoadingStorage] = useState(true);
 
@@ -248,6 +280,11 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
           savedSubscribedProviders,
           savedStreamingRegionStrategy,
           savedCustomStreamingRegion,
+          savedReadingPlatformsStrategy,
+          savedMyReadingPlatforms,
+          savedMaturityLevel,
+          savedHideDoujinshi,
+          savedUserBirthdate,
           savedInsightsLayout,
         ] = await Promise.all([
           StorageService.getApiKey(),
@@ -283,6 +320,11 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
           StorageService.getMySubscribedProviders(),
           StorageService.getStreamingRegionStrategy(),
           StorageService.getCustomStreamingRegion(),
+          StorageService.getReadingPlatformsStrategy(),
+          StorageService.getMyReadingPlatforms(),
+          StorageService.getMaturityFilterLevel(),
+          StorageService.getHideDoujinshi(),
+          StorageService.getUserBirthdate(),
           StorageService.getInsightsLayout(),
         ]);
         if (savedKey) setApiKeyState(savedKey);
@@ -316,6 +358,11 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         setMySubscribedProvidersState(savedSubscribedProviders);
         setStreamingRegionStrategyState(savedStreamingRegionStrategy);
         setCustomStreamingRegionState(savedCustomStreamingRegion);
+        setReadingPlatformsStrategyState(savedReadingPlatformsStrategy);
+        setMyReadingPlatformsState(savedMyReadingPlatforms);
+        setMaturityFilterLevelState(savedMaturityLevel);
+        setHideDoujinshiState(savedMaturityLevel === 'strict' ? true : savedHideDoujinshi);
+        setUserBirthdateState(savedUserBirthdate);
         if (savedInsightsLayout && savedInsightsLayout.length > 0) {
           const existingIds = new Set(savedInsightsLayout.map((w) => w.id));
           const missingWidgets = DEFAULT_INSIGHTS_LAYOUT.filter((w) => !existingIds.has(w.id));
@@ -1081,6 +1128,66 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
     return success;
   };
 
+  const setReadingPlatformsStrategy = async (
+    strategy: ReadingPlatformDisplayStrategy
+  ): Promise<boolean> => {
+    const success = await StorageService.saveReadingPlatformsStrategy(strategy);
+    if (success) {
+      setReadingPlatformsStrategyState(strategy);
+    }
+    return success;
+  };
+
+  const setMyReadingPlatforms = async (platforms: ReadingPlatformId[]): Promise<boolean> => {
+    const success = await StorageService.saveMyReadingPlatforms(platforms);
+    if (success) {
+      setMyReadingPlatformsState(platforms);
+    }
+    return success;
+  };
+
+  const toggleReadingPlatform = async (platformId: ReadingPlatformId): Promise<boolean> => {
+    const next = myReadingPlatforms.includes(platformId)
+      ? myReadingPlatforms.filter((id) => id !== platformId)
+      : [...myReadingPlatforms, platformId];
+    return setMyReadingPlatforms(next);
+  };
+
+  const setMaturityFilterLevel = async (level: MaturityFilterLevel): Promise<boolean> => {
+    const success = await StorageService.saveMaturityFilterLevel(level);
+    if (success) {
+      setMaturityFilterLevelState(level);
+      if (level === 'strict') {
+        await StorageService.saveHideDoujinshi(true);
+        setHideDoujinshiState(true);
+      }
+    }
+    return success;
+  };
+
+  const setHideDoujinshi = async (hide: boolean): Promise<boolean> => {
+    if (maturityFilterLevel === 'strict' && !hide) {
+      return false;
+    }
+    const success = await StorageService.saveHideDoujinshi(hide);
+    if (success) {
+      setHideDoujinshiState(hide);
+    }
+    return success;
+  };
+
+  const setUserBirthdate = async (birthdate: string | null): Promise<boolean> => {
+    const success = await StorageService.saveUserBirthdate(birthdate);
+    if (success) {
+      setUserBirthdateState(birthdate);
+      if (!birthdate && maturityFilterLevel === 'show_all') {
+        await StorageService.saveMaturityFilterLevel('hide_18');
+        setMaturityFilterLevelState('hide_18');
+      }
+    }
+    return success;
+  };
+
   const updateInsightsLayout = async (layout: InsightWidgetConfig[]): Promise<boolean> => {
     const success = await StorageService.saveInsightsLayout(layout);
     if (success) {
@@ -1276,6 +1383,17 @@ export function MediaProvider({ children }: { children: React.ReactNode }) {
         setStreamingRegionStrategy,
         customStreamingRegion,
         setCustomStreamingRegion,
+        readingPlatformsStrategy,
+        setReadingPlatformsStrategy,
+        myReadingPlatforms,
+        setMyReadingPlatforms,
+        toggleReadingPlatform,
+        maturityFilterLevel,
+        setMaturityFilterLevel,
+        hideDoujinshi,
+        setHideDoujinshi,
+        userBirthdate,
+        setUserBirthdate,
         insightsLayout,
         updateInsightsLayout,
         toggleInsightWidget,

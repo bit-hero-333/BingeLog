@@ -20,6 +20,7 @@ import { RichDescriptionText } from '@/components/RichDescriptionText';
 import { DatePickerModal } from '@/components/DatePickerModal';
 import { MaterialTimePickerModal } from '@/components/MaterialTimePickerModal';
 import { CountryOriginBadge } from '@/components/CountryOriginBadge';
+import { buildCleanStorefrontLinks } from '@/utils/storefronts';
 import {
   formatDateDisplay,
   formatDateInput,
@@ -132,6 +133,11 @@ function ComicIssueDetailContent({
     dateFormat,
     timeFormat,
     sizingConfig,
+    selectedRegion,
+    streamingRegionStrategy,
+    customStreamingRegion,
+    readingPlatformsStrategy,
+    myReadingPlatforms,
     triggerHaptic,
   } = useMedia();
 
@@ -708,16 +714,32 @@ function ComicIssueDetailContent({
                   <Text style={[styles.entityChipText, { color: colors.primary }]}>View on Metron</Text>
                 </Pressable>
 
-                {(hardcoverLinks?.links || []).map((hl) => (
+                {buildCleanStorefrontLinks({
+                  rawMappings: hardcoverLinks?.links || [],
+                  title: seriesTitle,
+                  mediaType: 'comic',
+                  isbnOrAsin: detail?.isbn || detail?.upc || undefined,
+                  activeRegion:
+                    streamingRegionStrategy === 'custom'
+                      ? customStreamingRegion || 'US'
+                      : selectedRegion || 'US',
+                  worldwide: streamingRegionStrategy === 'worldwide',
+                  displayStrategy: readingPlatformsStrategy,
+                  selectedPlatforms: myReadingPlatforms,
+                  defaultEditionCountry: originCountry,
+                }).map((hl) => (
                   <Pressable
-                    key={`hc-${hl.url}`}
+                    key={`hc-${hl.id}`}
                     style={[styles.entityChip, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
                     onPress={() => {
                       triggerHaptic('selection');
                       void Linking.openURL(hl.url);
                     }}>
-                    <Ionicons name="open-outline" size={13} color={colors.primary} />
+                    <Ionicons name={hl.icon} size={13} color={colors.primary} />
                     <Text style={[styles.entityChipText, { color: colors.text }]}>{hl.platformName}</Text>
+                    {hl.countryCode ? (
+                      <CountryOriginBadge countryCode={hl.countryCode} size="small" />
+                    ) : null}
                   </Pressable>
                 ))}
               </View>

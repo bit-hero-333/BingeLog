@@ -55,6 +55,14 @@ interface SyncModalProps {
   onSyncComplete?: (mergedCount: number) => void;
 }
 
+function createRelaySessionId(): string {
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function getNowUnixSec(): number {
+  return Math.floor(new Date().getTime() / 1000);
+}
+
 export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) {
   const { colors } = useAppTheme();
   const {
@@ -121,6 +129,8 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   } | null>(null);
   const publishedCodeRef = useRef<string | null>(null);
   const sendSessionRef = useRef<number>(0);
+  const relaySessionIdRef = useRef<string>('');
+  const relayStartUnixSecRef = useRef<number>(0);
   const handshakeHandledRef = useRef<boolean>(false);
   const trackedItemsRef = useRef(trackedItems);
   const deletedItemsRef = useRef<DeletedItemsMap>(deletedItems);
@@ -236,13 +246,23 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
       setHandshakeStatus('idle');
       setHandshakeSummary(null);
 
-      const manifest =
+      const activeRelaySessionId = createRelaySessionId();
+      relaySessionIdRef.current = activeRelaySessionId;
+      relayStartUnixSecRef.current = getNowUnixSec() - 5;
+
+      const baseManifest =
         currentManifestRef.current ||
         buildSyncManifestPayload(
           trackedItemsRef.current,
           deletedItemsRef.current,
-          currentSettingsPayload
+          currentSettingsPayload,
+          undefined,
+          activeRelaySessionId
         );
+      const manifest: SyncManifestPayload = {
+        ...baseManifest,
+        sessionId: activeRelaySessionId,
+      };
 
       void sendRelayManifest(syncCode, manifest).then((res) => {
         if (isCancelled || sendSessionRef.current !== sessionId) return;
@@ -281,7 +301,10 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
 
       void (async () => {
         try {
-          const res = await pollRelayReply(syncCode);
+          const res = await pollRelayReply(syncCode, 8000, {
+            sinceUnixSec: relayStartUnixSecRef.current || undefined,
+            expectedSessionId: relaySessionIdRef.current || undefined,
+          });
           if (isCancelled || sendSessionRef.current !== sessionId || handshakeHandledRef.current) {
             return;
           }
@@ -313,8 +336,9 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                 await sendRelayChangesResponse(syncCode, {
                   app: 'BingeLog',
                   kind: 'sync_response',
-                  version: '0.36.1',
+                  version: '0.46.0',
                   timestamp: new Date().toISOString(),
+                  sessionId: req.sessionId || relaySessionIdRef.current,
                   itemsForB,
                   deletedItems: currentDeleted,
                 });
@@ -353,7 +377,9 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
               mergedMap.set(`${item.mediaType}_${item.id}`, item);
             }
 
-            if (req.needKeys.length > 0) {
+            await importTrackedItems(mergedResult.items, 'replace', mergedResult.deletedItems);
+
+            if (req.needKeys.length > 0 || req.itemsForA.length > 0) {
               const itemsForB: TrackedItem[] = [];
               for (const key of req.needKeys) {
                 const resolved = mergedMap.get(key);
@@ -363,14 +389,14 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
               await sendRelayChangesResponse(syncCode, {
                 app: 'BingeLog',
                 kind: 'sync_response',
-                version: '0.36.1',
+                version: '0.46.0',
                 timestamp: new Date().toISOString(),
+                sessionId: req.sessionId || relaySessionIdRef.current,
                 itemsForB,
                 deletedItems: mergedResult.deletedItems,
               });
             }
 
-            await importTrackedItems(mergedResult.items, 'replace', mergedResult.deletedItems);
             if (sendSessionRef.current !== sessionId) return;
 
             triggerHaptic('success');
@@ -457,6 +483,8 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   const handleRegenerateCode = () => {
     triggerHaptic('selection');
     sendSessionRef.current += 1;
+    relaySessionIdRef.current = createRelaySessionId();
+    relayStartUnixSecRef.current = getNowUnixSec();
     handshakeHandledRef.current = false;
     publishedCodeRef.current = null;
     setHandshakeStatus('idle');
@@ -640,10 +668,17 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
     setDiffSummary(diff);
   };
 
-  const waitForChangesResponse = async (code: string): Promise<SyncChangesResponsePayload> => {
+  const waitForChangesResponse = async (
+    code: string,
+    expectedSessionId?: string,
+    sinceUnixSec?: number
+  ): Promise<SyncChangesResponsePayload> => {
     const maxAttempts = 24;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const res = await pollRelayChangesResponse(code);
+      const res = await pollRelayChangesResponse(code, 10000, {
+        expectedSessionId,
+        sinceUnixSec,
+      });
       if (res.found && res.response) {
         return res.response;
       }
@@ -699,11 +734,13 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
             : 'Connecting with other device...'
         );
 
+        const reqSentUnixSec = getNowUnixSec() - 5;
         const reqRes = await sendRelayChangesRequest(pendingRelayCode, {
           app: 'BingeLog',
           kind: 'sync_request',
-          version: '0.36.1',
+          version: '0.46.0',
           timestamp: new Date().toISOString(),
+          sessionId: pendingManifest.sessionId,
           mode: 'merge',
           needKeys,
           itemsForA,
@@ -717,11 +754,17 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
         let itemsForB: TrackedItem[] = [];
         let responseDeleted: DeletedItemsMap = pendingManifest.deletedItems || {};
 
-        if (needKeys.length > 0) {
+        if (needKeys.length > 0 || itemsForA.length > 0) {
           setSyncStepMessage(
-            `Receiving ${needKeys.length} changed ${needKeys.length === 1 ? 'item' : 'items'}...`
+            needKeys.length > 0
+              ? `Receiving ${needKeys.length} changed ${needKeys.length === 1 ? 'item' : 'items'}...`
+              : 'Waiting for other device confirmation...'
           );
-          const changesRes = await waitForChangesResponse(pendingRelayCode);
+          const changesRes = await waitForChangesResponse(
+            pendingRelayCode,
+            pendingManifest.sessionId,
+            reqSentUnixSec
+          );
           itemsForB = changesRes.itemsForB || [];
           responseDeleted = mergeDeletedItems(
             pendingManifest.deletedItems,
@@ -875,11 +918,13 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                     : 'Confirming replace...'
                 );
 
+                const reqSentUnixSec = getNowUnixSec() - 5;
                 const reqRes = await sendRelayChangesRequest(pendingRelayCode, {
                   app: 'BingeLog',
                   kind: 'sync_request',
-                  version: '0.36.1',
+                  version: '0.46.0',
                   timestamp: new Date().toISOString(),
+                  sessionId: pendingManifest.sessionId,
                   mode: 'replace',
                   needKeys,
                   itemsForA: [],
@@ -897,7 +942,11 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                   setSyncStepMessage(
                     `Receiving ${needKeys.length} ${needKeys.length === 1 ? 'item' : 'items'}...`
                   );
-                  const changesRes = await waitForChangesResponse(pendingRelayCode);
+                  const changesRes = await waitForChangesResponse(
+                    pendingRelayCode,
+                    pendingManifest.sessionId,
+                    reqSentUnixSec
+                  );
                   fetchedItems = changesRes.itemsForB || [];
                   if (changesRes.deletedItems) {
                     finalDeleted = changesRes.deletedItems;
@@ -975,8 +1024,11 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
   // Reset modal state
   const handleClose = () => {
     sendSessionRef.current += 1;
+    relaySessionIdRef.current = createRelaySessionId();
+    relayStartUnixSecRef.current = getNowUnixSec();
     handshakeHandledRef.current = false;
     publishedCodeRef.current = null;
+    setSyncCode(generateSyncCode());
     setIsScanning(false);
     setPendingManifest(null);
     setPendingPayload(null);
@@ -1466,6 +1518,8 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                               onPress={() => {
                                 triggerHaptic('selection');
                                 sendSessionRef.current += 1;
+                                relaySessionIdRef.current = createRelaySessionId();
+                                relayStartUnixSecRef.current = getNowUnixSec();
                                 handshakeHandledRef.current = false;
                                 publishedCodeRef.current = null;
                                 setRelayRetryNonce((n) => n + 1);

@@ -122,6 +122,41 @@ export type AllWatchProviders = Record<string, RegionalWatchProviders>;
 
 export type ProviderDisplayStrategy = 'all' | 'subscribed' | 'none';
 export type StreamingRegionStrategy = 'match_region' | 'custom' | 'worldwide';
+export type MaturityFilterLevel = 'strict' | 'hide_18' | 'show_all';
+export type ReadingPlatformDisplayStrategy = 'all' | 'selected' | 'none';
+
+export type ReadingPlatformId =
+  | 'audible'
+  | 'amazon'
+  | 'kindle'
+  | 'apple_books'
+  | 'google_play'
+  | 'kobo'
+  | 'bookshop'
+  | 'abebooks'
+  | 'manga_plus'
+  | 'viz'
+  | 'shonen_jump';
+
+export interface ReadingPlatformOption {
+  id: ReadingPlatformId;
+  name: string;
+  mediaKinds: ('book' | 'audiobook' | 'manga' | 'comic')[];
+}
+
+export const READING_PLATFORMS: ReadingPlatformOption[] = [
+  { id: 'audible', name: 'Audible', mediaKinds: ['audiobook'] },
+  { id: 'amazon', name: 'Amazon', mediaKinds: ['book', 'audiobook', 'comic', 'manga'] },
+  { id: 'kindle', name: 'Kindle', mediaKinds: ['book', 'comic', 'manga'] },
+  { id: 'apple_books', name: 'Apple Books', mediaKinds: ['book', 'audiobook'] },
+  { id: 'google_play', name: 'Google Play Books', mediaKinds: ['book', 'audiobook'] },
+  { id: 'kobo', name: 'Rakuten Kobo', mediaKinds: ['book', 'audiobook'] },
+  { id: 'bookshop', name: 'Bookshop.org', mediaKinds: ['book'] },
+  { id: 'abebooks', name: 'AbeBooks', mediaKinds: ['book'] },
+  { id: 'manga_plus', name: 'MANGA Plus', mediaKinds: ['manga'] },
+  { id: 'viz', name: 'VIZ Media', mediaKinds: ['manga'] },
+  { id: 'shonen_jump', name: 'Shonen Jump', mediaKinds: ['manga'] },
+];
 
 export interface PopularProviderOption {
   id: number;
@@ -179,6 +214,9 @@ export interface DiscoverMediaItem {
   narrators?: string[];
   totalPages?: number | null;
   totalAudioSeconds?: number | null;
+  editionId?: number | null;
+  editionFormat?: string;
+  isbn?: string;
   seriesId?: number | null;
   seriesName?: string;
   seriesPosition?: number | null;

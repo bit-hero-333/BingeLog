@@ -16,6 +16,7 @@ import { HardcoverEditionInfo } from '@/services/hardcover';
 import { MetronBaseIssue } from '@/services/metron';
 import { formatDateDisplay } from '@/utils/date';
 import { formatAudioDuration } from '@/utils/mediaHelpers';
+import { prepareDisplayEditions } from '@/utils/editions';
 import { getTextScale } from '@/utils/sizing';
 
 // ============================================================================
@@ -165,38 +166,45 @@ export function BookProgressSection({
       ) : null}
 
       {/* Hardcover Edition Picker */}
-      {printEditions.length > 0 && (
-        <View style={[styles.editionsBlock, { borderTopColor: colors.divider }]}>
-          <Text style={[styles.editionsLabel, { color: colors.textSecondary }]}>EDITIONS</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.editionsScroll}>
-            {printEditions.slice(0, 12).map((ed) => {
-              const active = selectedEditionId === ed.id;
-              const fmtLabel = ed.editionFormat || ed.readingFormat || 'Edition';
-              return (
-                <Pressable
-                  key={ed.id}
-                  style={[
-                    styles.editionChip,
-                    { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                    active && { backgroundColor: colors.primaryBg, borderColor: colors.primary },
-                  ]}
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    onSelectEdition(ed);
-                  }}>
-                  <Text
+      {(() => {
+        const displayPrintEditions = prepareDisplayEditions(
+          printEditions,
+          'book',
+          selectedEditionId
+        );
+        if (displayPrintEditions.length === 0) return null;
+        return (
+          <View style={[styles.editionsBlock, { borderTopColor: colors.divider }]}>
+            <Text style={[styles.editionsLabel, { color: colors.textSecondary }]}>EDITIONS</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.editionsScroll}>
+              {displayPrintEditions.slice(0, 12).map(({ edition: ed, label }) => {
+                const active = selectedEditionId === ed.id;
+                return (
+                  <Pressable
+                    key={ed.id}
                     style={[
-                      styles.editionChipTitle,
-                      { color: active ? colors.primary : colors.text, fontSize: 11.5 * textScale },
-                    ]}>
-                    {fmtLabel} • {ed.pages} pgs
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      )}
+                      styles.editionChip,
+                      { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                      active && { backgroundColor: colors.primaryBg, borderColor: colors.primary },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      onSelectEdition(ed);
+                    }}>
+                    <Text
+                      style={[
+                        styles.editionChipTitle,
+                        { color: active ? colors.primary : colors.text, fontSize: 11.5 * textScale },
+                      ]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        );
+      })()}
     </View>
   );
 }
@@ -325,41 +333,46 @@ export function AudiobookProgressSection({
       </View>
 
       {/* Audiobook Edition Picker */}
-      {editions.length > 0 && (
-        <View style={[styles.editionsBlock, { borderTopColor: colors.divider }]}>
-          <Text style={[styles.editionsLabel, { color: colors.textSecondary }]}>AUDIOBOOK EDITIONS</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.editionsScroll}>
-            {editions.slice(0, 12).map((ed) => {
-              const active = selectedEditionId === ed.id;
-              const labelParts = [
-                ed.audioSeconds ? formatAudioDuration(ed.audioSeconds) : ed.editionFormat || 'Audio',
-                ed.narrators.length > 0 ? ed.narrators[0] : null,
-              ].filter(Boolean);
-              return (
-                <Pressable
-                  key={ed.id}
-                  style={[
-                    styles.editionChip,
-                    { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                    active && { backgroundColor: colors.primaryBg, borderColor: colors.primary },
-                  ]}
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    onSelectEdition(ed);
-                  }}>
-                  <Text
+      {(() => {
+        const displayAudioEditions = prepareDisplayEditions(
+          editions,
+          'audiobook',
+          selectedEditionId,
+          formatAudioDuration
+        );
+        if (displayAudioEditions.length === 0) return null;
+        return (
+          <View style={[styles.editionsBlock, { borderTopColor: colors.divider }]}>
+            <Text style={[styles.editionsLabel, { color: colors.textSecondary }]}>AUDIOBOOK EDITIONS</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.editionsScroll}>
+              {displayAudioEditions.slice(0, 12).map(({ edition: ed, label }) => {
+                const active = selectedEditionId === ed.id;
+                return (
+                  <Pressable
+                    key={ed.id}
                     style={[
-                      styles.editionChipTitle,
-                      { color: active ? colors.primary : colors.text, fontSize: 11.5 * textScale },
-                    ]}>
-                    {labelParts.join(' • ')}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      )}
+                      styles.editionChip,
+                      { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                      active && { backgroundColor: colors.primaryBg, borderColor: colors.primary },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      onSelectEdition(ed);
+                    }}>
+                    <Text
+                      style={[
+                        styles.editionChipTitle,
+                        { color: active ? colors.primary : colors.text, fontSize: 11.5 * textScale },
+                      ]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        );
+      })()}
     </View>
   );
 }

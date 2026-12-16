@@ -47,12 +47,16 @@ import {
   POPULAR_STREAMING_PROVIDERS,
   ProviderDisplayStrategy,
   StreamingRegionStrategy,
+  MaturityFilterLevel,
+  ReadingPlatformDisplayStrategy,
+  READING_PLATFORMS,
   EntitySelection,
   WatchProvider,
   MediaStatus,
   STATUS_CONFIG,
   NOTIFICATION_TIMING_CONFIGS,
 } from '@/types/media';
+import { calculateAgeFromIsoDate, isUserAdultVerified } from '@/utils/maturity';
 import {
   getTextScale,
   getHeaderScale,
@@ -63,6 +67,7 @@ import { getTodayFormatted, formatDate, formatTimeWithSeconds } from '@/utils/da
 import { SyncModal } from '@/components/SyncModal';
 import { EntityModal } from '@/components/EntityModal';
 import { ColorWheelModal, ColorWheelIcon, isLightColor } from '@/components/ColorWheelModal';
+import { DatePickerModal } from '@/components/DatePickerModal';
 import { router } from 'expo-router';
 import { AchievementsEngine } from '@/services/achievementsEngine';
 import { useAppUpdater } from '@/context/UpdateContext';
@@ -207,6 +212,16 @@ export default function SettingsScreen() {
     setStreamingRegionStrategy,
     customStreamingRegion,
     setCustomStreamingRegion,
+    readingPlatformsStrategy,
+    setReadingPlatformsStrategy,
+    myReadingPlatforms,
+    toggleReadingPlatform,
+    maturityFilterLevel,
+    setMaturityFilterLevel,
+    hideDoujinshi,
+    setHideDoujinshi,
+    userBirthdate,
+    setUserBirthdate,
   } = useMedia();
 
   // Collapsible Accordion Sections State
@@ -215,6 +230,7 @@ export default function SettingsScreen() {
     vibrations: false,
     regional: false,
     streaming: false,
+    maturity: false,
     notifications: false,
     storage: false,
     api: false,
@@ -480,6 +496,7 @@ export default function SettingsScreen() {
   const [showCcLicenseModal, setShowCcLicenseModal] = useState(false);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showColorWheelModal, setShowColorWheelModal] = useState(false);
+  const [showBirthdateModal, setShowBirthdateModal] = useState(false);
 
   // Preview mode toggle within live preview card (allows previewing opposite mode)
   const [previewOppositeMode, setPreviewOppositeMode] = useState(false);
@@ -2578,6 +2595,261 @@ export default function SettingsScreen() {
             <Text style={[styles.providerHoldHint, { color: colors.textMuted, fontSize: 10 * textScale }]}>
               Tap service card to checkmark subscription • Hold down to inspect service details & catalog
             </Text>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder, marginTop: 14 }]} />
+
+            {/* Reading & Book Storefronts */}
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              READING & BOOK STOREFRONTS
+            </Text>
+            <View style={styles.streamingRegionOptionsRow}>
+              {(
+                [
+                  { id: 'all', label: 'All Storefronts' },
+                  { id: 'selected', label: 'Selected Only' },
+                  { id: 'none', label: 'Hidden' },
+                ] as { id: ReadingPlatformDisplayStrategy; label: string }[]
+              ).map((opt) => {
+                const isSelected = readingPlatformsStrategy === opt.id;
+                return (
+                  <Pressable
+                    key={`rp-strat-${opt.id}`}
+                    style={[
+                      styles.regionStrategyPill,
+                      { backgroundColor: colors.inputBg, borderColor: colors.cardBorder },
+                      isSelected && { backgroundColor: colors.primary, borderColor: colors.primary },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      void setReadingPlatformsStrategy(opt.id);
+                    }}>
+                    <Text
+                      style={[
+                        styles.regionStrategyPillText,
+                        { color: isSelected ? '#ffffff' : colors.textSecondary, fontSize: 11 * textScale },
+                      ]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {readingPlatformsStrategy === 'selected' && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                {READING_PLATFORMS.map((rp) => {
+                  const active = myReadingPlatforms.includes(rp.id);
+                  return (
+                    <Pressable
+                      key={`rp-chip-${rp.id}`}
+                      style={[
+                        {
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                          paddingVertical: 7,
+                          paddingHorizontal: 10,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          backgroundColor: active ? colors.primaryBg : colors.inputBg,
+                          borderColor: active ? colors.primary : colors.cardBorder,
+                        },
+                      ]}
+                      onPress={() => {
+                        triggerHaptic('selection');
+                        void toggleReadingPlatform(rp.id);
+                      }}>
+                      <Ionicons
+                        name={active ? 'checkbox' : 'square-outline'}
+                        size={14}
+                        color={active ? colors.primary : colors.textMuted}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 12 * textScale,
+                          fontWeight: active ? '600' : '500',
+                          color: active ? colors.primary : colors.text,
+                        }}>
+                        {rp.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+
+      {/* ============================================================== */}
+      {/* 4B. CONTENT & MATURITY FILTER SECTION */}
+      {/* ============================================================== */}
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <Pressable
+          style={styles.accordionHeader}
+          onPress={() => toggleSection('maturity')}>
+          <View style={styles.accordionLeft}>
+            <Ionicons name="shield-checkmark-outline" size={Math.round(20 * headerScale)} color={colors.primary} />
+            <View style={styles.accordionTextGroup}>
+              <Text style={[styles.cardTitle, dynTypography.cardTitle, { color: colors.text }]}>
+                Content & Maturity
+              </Text>
+              <Text style={[styles.accordionSubtitle, dynTypography.accordionSubtitle, { color: colors.textSecondary }]}>
+                {maturityFilterLevel === 'strict'
+                  ? 'Hide 16+ & 18+'
+                  : maturityFilterLevel === 'hide_18'
+                  ? 'Hide 18+ Only'
+                  : 'Show All'}
+                {hideDoujinshi || maturityFilterLevel === 'strict' ? ' • Doujinshi Hidden' : ''}
+              </Text>
+            </View>
+          </View>
+          <Ionicons
+            name={expandedSections.maturity ? 'chevron-up' : 'chevron-down'}
+            size={Math.round(18 * headerScale)}
+            color={colors.textSecondary}
+          />
+        </Pressable>
+
+        {expandedSections.maturity && (
+          <View style={[styles.accordionContent, { borderTopColor: colors.cardBorder }]}>
+            <Text style={[styles.subControlLabel, dynTypography.subControlLabel, { color: colors.textSecondary }]}>
+              SEARCH MATURITY FILTER
+            </Text>
+            <View style={styles.providerStrategyRow}>
+              {(
+                [
+                  { id: 'strict', label: 'Hide 16+ & 18+', desc: 'Strict family filter' },
+                  { id: 'hide_18', label: 'Hide 18+ Only', desc: 'Default filter' },
+                  {
+                    id: 'show_all',
+                    label: 'Show All',
+                    desc: isUserAdultVerified(userBirthdate) ? '18+ unlocked' : 'Requires 18+ age check',
+                  },
+                ] as { id: MaturityFilterLevel; label: string; desc: string }[]
+              ).map((opt) => {
+                const isSelected = maturityFilterLevel === opt.id;
+                return (
+                  <Pressable
+                    key={`mat-${opt.id}`}
+                    style={[
+                      styles.strategyBtn,
+                      { backgroundColor: colors.inputBg, borderColor: colors.cardBorder },
+                      isSelected && { backgroundColor: colors.primaryBg, borderColor: colors.primary },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      if (opt.id === 'show_all' && !isUserAdultVerified(userBirthdate)) {
+                        setShowBirthdateModal(true);
+                        return;
+                      }
+                      void setMaturityFilterLevel(opt.id);
+                    }}>
+                    <View style={styles.strategyRadioRow}>
+                      <Text
+                        style={[
+                          styles.strategyBtnTitle,
+                          { color: isSelected ? colors.primary : colors.text, fontSize: 12 * textScale },
+                        ]}>
+                        {opt.label}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.strategyBtnDesc,
+                        { color: colors.textSecondary, fontSize: 11 * textScale },
+                      ]}>
+                      {opt.desc}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder }]} />
+
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                paddingVertical: 4,
+              }}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ fontSize: 13.5 * textScale, fontWeight: '600', color: colors.text }}>
+                  Hide Doujinshi
+                </Text>
+                <Text style={{ fontSize: 11.5 * textScale, color: colors.textSecondary }}>
+                  {maturityFilterLevel === 'strict'
+                    ? 'Locked ON while Hide 16+ & 18+ is active.'
+                    : 'Exclude self-published doujinshi results from search.'}
+                </Text>
+              </View>
+              <Switch
+                value={maturityFilterLevel === 'strict' ? true : hideDoujinshi}
+                disabled={maturityFilterLevel === 'strict'}
+                onValueChange={(val) => {
+                  triggerHaptic('selection');
+                  void setHideDoujinshi(val);
+                }}
+                trackColor={{ false: colors.cardBorder, true: colors.primary }}
+                thumbColor="#ffffff"
+              />
+            </View>
+
+            {userBirthdate ? (
+              <View
+                style={{
+                  marginTop: 10,
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: colors.cardBorder,
+                  backgroundColor: colors.inputBg,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                  <Ionicons name="checkmark-circle-outline" size={16} color={colors.primary} />
+                  <Text style={{ fontSize: 12 * textScale, color: colors.text }}>
+                    Birthdate verified on device ({calculateAgeFromIsoDate(userBirthdate) ?? '--'} yrs)
+                  </Text>
+                </View>
+                <Pressable
+                  style={{
+                    paddingVertical: 4,
+                    paddingHorizontal: 10,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: colors.cardBorder,
+                    backgroundColor: colors.card,
+                  }}
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    void setUserBirthdate(null);
+                  }}>
+                  <Text style={{ fontSize: 11.5 * textScale, fontWeight: '600', color: colors.textSecondary }}>
+                    Clear
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            <View style={[styles.stepItem, { marginTop: 12 }]}>
+              <Ionicons
+                name="information-circle-outline"
+                size={18}
+                color={colors.primary}
+                style={styles.stepInfoIcon}
+              />
+              <Text style={[styles.stepText, { color: colors.textSecondary, fontSize: 12 * textScale }]}>
+                Your birthdate and content filter preferences stay strictly on this device. They are never uploaded, synced across devices, or included in backups.
+              </Text>
+            </View>
           </View>
         )}
       </View>
@@ -4063,6 +4335,37 @@ export default function SettingsScreen() {
           setShowColorWheelModal(false);
           void setCustomAccent(hex);
         }}
+      />
+
+      {/* Local-Only Age Verification Birthdate Picker */}
+      <DatePickerModal
+        visible={showBirthdateModal}
+        title="Verify Birthdate (18+)"
+        initialDate={userBirthdate || undefined}
+        dateFormat="YYYY-MM-DD"
+        onClose={() => setShowBirthdateModal(false)}
+        onSelectDate={(pickedIso) => {
+          setShowBirthdateModal(false);
+          const age = calculateAgeFromIsoDate(pickedIso);
+          if (age !== null && age >= 18) {
+            triggerHaptic('success');
+            void setUserBirthdate(pickedIso).then(() => setMaturityFilterLevel('show_all'));
+          } else {
+            triggerHaptic('warning');
+            Alert.alert(
+              'Age Requirement',
+              'You must be at least 18 years old to unlock Show All.'
+            );
+          }
+        }}
+        onClearDate={
+          userBirthdate
+            ? () => {
+                setShowBirthdateModal(false);
+                void setUserBirthdate(null);
+              }
+            : undefined
+        }
       />
 
       {/* Global Strategy Selection Modal */}

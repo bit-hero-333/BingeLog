@@ -63,6 +63,14 @@ export interface HardcoverPlatformLink {
   platformName: string;
   url: string;
   externalId?: string;
+  countryCode?: string | null;
+}
+
+export interface HardcoverIsbnBookResult extends HardcoverBookSummary {
+  matchedEditionId?: number;
+  matchedEditionFormat?: string;
+  matchedIsbn?: string;
+  isAudiobookEdition?: boolean;
 }
 
 export interface HardcoverEditionInfo {
@@ -743,6 +751,63 @@ const SEARCH_BOOKS_QUERY = `
   }
 `;
 
+const SEARCH_BY_ISBN_QUERY = `
+  query SearchByIsbn($isbn: String!) {
+    editions(
+      where: {
+        _or: [
+          { isbn_13: { _eq: $isbn } }
+          { isbn_10: { _eq: $isbn } }
+        ]
+      }
+      limit: 10
+    ) {
+      id
+      edition_format
+      pages
+      audio_seconds
+      isbn_13
+      isbn_10
+      image {
+        url
+      }
+      reading_format {
+        format
+      }
+      book {
+        id
+        title
+        subtitle
+        slug
+        description
+        pages
+        release_year
+        rating
+        ratings_count
+        cached_tags
+        image {
+          url
+        }
+        contributions {
+          contribution
+          author {
+            id
+            name
+          }
+        }
+        book_series {
+          position
+          series {
+            id
+            name
+            books_count
+          }
+        }
+      }
+    }
+  }
+`;
+
 const BOOK_DETAIL_QUERY = `
   query GetBookDetails($id: Int!) {
     books(where: { id: { _eq: $id } }, limit: 1) {
@@ -1122,7 +1187,8 @@ function normalizeGraphqlBookSummary(raw: RawGraphqlBookSummary): HardcoverBookS
 function buildPlatformLink(
   platformName?: string | null,
   platformUrl?: string | null,
-  externalId?: string | null
+  externalId?: string | null,
+  countryCode?: string | null
 ): HardcoverPlatformLink | null {
   const name = (platformName || '').trim();
   if (!name) return null;
@@ -1160,6 +1226,7 @@ function buildPlatformLink(
     platformName: name,
     url: targetUrl,
     externalId: ext || undefined,
+    ...(countryCode ? { countryCode } : {}),
   };
 }
 
@@ -1587,13 +1654,16 @@ export const HardcoverService = {
         }
       }
 
+      const code2 = ed.country?.code2?.trim().toUpperCase() || null;
+
       const edLinks: HardcoverPlatformLink[] = [];
       (ed.book_mappings || []).forEach((m) => {
-        const link = buildPlatformLink(m.platform?.name, m.platform?.url, m.external_id);
+        const link = buildPlatformLink(m.platform?.name, m.platform?.url, m.external_id, code2);
         if (link) {
           edLinks.push(link);
-          if (!platformLinkMap.has(link.url)) {
-            platformLinkMap.set(link.url, link);
+          const mapKey = `${link.url}_${code2 || ''}`;
+          if (!platformLinkMap.has(mapKey)) {
+            platformLinkMap.set(mapKey, link);
           }
         }
       });
@@ -1604,17 +1674,17 @@ export const HardcoverService = {
         const asinLink = buildPlatformLink(
           isAud ? 'Audible' : 'Amazon',
           undefined,
-          ed.asin
+          ed.asin,
+          code2
         );
         if (asinLink) {
           edLinks.push(asinLink);
-          if (!platformLinkMap.has(asinLink.url)) {
-            platformLinkMap.set(asinLink.url, asinLink);
+          const mapKey = `${asinLink.url}_${code2 || ''}`;
+          if (!platformLinkMap.has(mapKey)) {
+            platformLinkMap.set(mapKey, asinLink);
           }
         }
       }
-
-      const code2 = ed.country?.code2?.trim().toUpperCase() || null;
 
       return {
         id: ed.id,
@@ -1990,5 +2060,136 @@ export const HardcoverService = {
     } catch {
       return null;
     }
+  },
+
+  /**
+   * Look up books/audiobooks by exact ISBN-10 or ISBN-13 via Hardcover editions table,
+   * falling back to standard text search if no direct edition match exists.
+   */
+  async searchByIsbn(
+    isbn: string,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<HardcoverIsbnBookResult[]> {
+    const cleanIsbn = isbn.replace(/[\s-]+/g, '').toUpperCase();
+    const cleanToken = normalizeHardcoverToken(token);
+    if (!cleanIsbn || !cleanToken) return [];
+
+    interface RawEditionLookupItem {
+      id: number;
+      edition_format?: string;
+      pages?: number | null;
+      audio_seconds?: number | null;
+      isbn_13?: string | null;
+      isbn_10?: string | null;
+      image?: { url?: string | null } | null;
+      reading_format?: { format?: string | null } | null;
+      book?: {
+        id: number;
+        title?: string;
+        subtitle?: string;
+        slug?: string;
+        description?: string;
+        pages?: number | null;
+        release_year?: number | null;
+        rating?: number | null;
+        ratings_count?: number | null;
+        cached_tags?: unknown;
+        image?: { url?: string | null } | null;
+        contributions?: { contribution?: string; author?: { id: number; name?: string } | null }[];
+        book_series?: {
+          position?: number | null;
+          series?: { id: number; name?: string; books_count?: number | null } | null;
+        }[];
+      } | null;
+    }
+
+    try {
+      const res = await scheduler.executeQuery<{ editions?: RawEditionLookupItem[] }>({
+        cacheKey: `hc_isbn_${cleanIsbn}`,
+        query: SEARCH_BY_ISBN_QUERY,
+        variables: { isbn: cleanIsbn },
+        token: cleanToken,
+        lane: 'interactive',
+        ttlMs: HARDCOVER_CACHE_TTL.SEARCH,
+        skipCacheWhen: (d) => !Array.isArray(d?.editions) || d.editions.length === 0,
+        signal,
+      });
+
+      const editions = Array.isArray(res.data?.editions) ? res.data.editions : [];
+      if (res.status >= 200 && res.status < 300 && editions.length > 0) {
+        const results: HardcoverIsbnBookResult[] = [];
+        const seenKeys = new Set<string>();
+
+        for (const ed of editions) {
+          const bk = ed.book;
+          if (!bk || !bk.id || !bk.title) continue;
+          const fmt = `${ed.edition_format || ''} ${ed.reading_format?.format || ''}`.toLowerCase();
+          const isAudiobookEdition =
+            Boolean(ed.audio_seconds && ed.audio_seconds > 0) ||
+            fmt.includes('audio') ||
+            fmt.includes('listen');
+          const key = `${bk.id}_${ed.id}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+
+          const authors = Array.from(
+            new Set(
+              (bk.contributions || [])
+                .filter((c) => {
+                  const role = (c.contribution || '').toLowerCase();
+                  return !role || role.includes('author') || role.includes('writer');
+                })
+                .map((c) => c.author?.name?.trim())
+                .filter((n): n is string => Boolean(n))
+            )
+          );
+          const { genres, tags } = extractCachedTags(bk.cached_tags);
+          const primarySeries = (bk.book_series || []).find((s) => s.series?.id && s.series?.name);
+
+          results.push({
+            id: bk.id,
+            title: bk.title,
+            subtitle: bk.subtitle || undefined,
+            slug: bk.slug || undefined,
+            authors,
+            releaseYear: typeof bk.release_year === 'number' ? bk.release_year : null,
+            pages: typeof ed.pages === 'number' && ed.pages > 0 ? ed.pages : bk.pages ?? null,
+            audioSeconds:
+              typeof ed.audio_seconds === 'number' && ed.audio_seconds > 0
+                ? ed.audio_seconds
+                : null,
+            hasAudiobook: isAudiobookEdition,
+            rating: typeof bk.rating === 'number' ? bk.rating : undefined,
+            ratingsCount: typeof bk.ratings_count === 'number' ? bk.ratings_count : undefined,
+            series: primarySeries?.series
+              ? {
+                  seriesId: primarySeries.series.id,
+                  seriesName: primarySeries.series.name || '',
+                  position: typeof primarySeries.position === 'number' ? primarySeries.position : null,
+                  booksCount: primarySeries.series.books_count ?? null,
+                }
+              : null,
+            genres,
+            tags,
+            coverUrl: ed.image?.url || bk.image?.url || null,
+            matchedEditionId: ed.id,
+            matchedEditionFormat: ed.edition_format || ed.reading_format?.format || undefined,
+            matchedIsbn: ed.isbn_13 || ed.isbn_10 || cleanIsbn,
+            isAudiobookEdition,
+          });
+        }
+
+        if (results.length > 0) return results;
+      }
+    } catch {
+      // Fall through to text search
+    }
+
+    const fallback = await this.searchBooks(cleanIsbn, cleanToken, 1, 10, {
+      excludeComics: false,
+      signal,
+    });
+    return fallback.items.map((item) => ({ ...item, matchedIsbn: cleanIsbn }));
   },
 };

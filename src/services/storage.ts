@@ -16,6 +16,9 @@ import {
   MyListViewMode,
   ProviderDisplayStrategy,
   StreamingRegionStrategy,
+  MaturityFilterLevel,
+  ReadingPlatformDisplayStrategy,
+  ReadingPlatformId,
 } from '@/types/media';
 import { isValidMediaType } from '@/utils/mediaHelpers';
 import { ThemeMode, ThemePresetId } from '@/constants/theme';
@@ -88,6 +91,11 @@ const STORAGE_KEYS = {
   CUSTOM_STREAMING_REGION: '@pmt_custom_streaming_region',
   INSIGHTS_LAYOUT: '@pmt_insights_layout',
   DELETED_ITEMS: '@pmt_deleted_items',
+  MATURITY_FILTER_LEVEL: '@pmt_maturity_filter_level',
+  HIDE_DOUJINSHI: '@pmt_hide_doujinshi',
+  USER_BIRTHDATE: '@pmt_user_birthdate',
+  READING_PLATFORMS_STRATEGY: '@pmt_reading_platforms_strategy',
+  MY_READING_PLATFORMS: '@pmt_my_reading_platforms',
 };
 
 export type DeletedItemsMap = Record<string, string>;
@@ -966,9 +974,68 @@ export const StorageService = {
               ...(current.seasonRatings || {}),
               ...(i.seasonRatings || {}),
             };
+            const mergedIssueRatings = {
+              ...(current.issueRatings || {}),
+              ...(i.issueRatings || {}),
+            };
+            const mergedReadIssueKeys = Array.from(
+              new Set([...(current.readIssueKeys || []), ...(i.readIssueKeys || [])])
+            );
+            const mergedReadIssuesHistory = {
+              ...(current.readIssuesHistory || {}),
+              ...(i.readIssuesHistory || {}),
+            };
+            const totalPages = i.totalPages ?? current.totalPages;
+            const totalAudioSeconds = i.totalAudioSeconds ?? current.totalAudioSeconds;
+            const totalChapters = i.totalChapters ?? current.totalChapters;
+            const totalVolumes = i.totalVolumes ?? current.totalVolumes;
+            let pagesRead = Math.max(current.pagesRead || 0, i.pagesRead || 0);
+            let listenedSeconds = Math.max(current.listenedSeconds || 0, i.listenedSeconds || 0);
+            let chaptersRead = Math.max(current.chaptersRead || 0, i.chaptersRead || 0);
+            const volumesRead = Math.max(current.volumesRead || 0, i.volumesRead || 0);
+            if (nextStatus === 'completed') {
+              if (i.mediaType === 'book' && pagesRead === 0 && totalPages && totalPages > 0) {
+                pagesRead = totalPages;
+              }
+              if (
+                i.mediaType === 'audiobook' &&
+                listenedSeconds === 0 &&
+                totalAudioSeconds &&
+                totalAudioSeconds > 0
+              ) {
+                listenedSeconds = totalAudioSeconds;
+              }
+              if (i.mediaType === 'manga' && chaptersRead === 0 && totalChapters && totalChapters > 0) {
+                chaptersRead = totalChapters;
+              }
+            }
             map.set(key, {
               ...current,
               ...i,
+              totalPages,
+              totalAudioSeconds,
+              totalChapters,
+              totalVolumes,
+              pagesRead: pagesRead > 0 ? pagesRead : i.pagesRead ?? current.pagesRead,
+              listenedSeconds:
+                listenedSeconds > 0 ? listenedSeconds : i.listenedSeconds ?? current.listenedSeconds,
+              chaptersRead: chaptersRead > 0 ? chaptersRead : i.chaptersRead ?? current.chaptersRead,
+              volumesRead: volumesRead > 0 ? volumesRead : i.volumesRead ?? current.volumesRead,
+              secondsWatched:
+                Math.max(current.secondsWatched || 0, i.secondsWatched || 0) ||
+                i.secondsWatched ||
+                current.secondsWatched,
+              minutesWatched:
+                Math.max(current.minutesWatched || 0, i.minutesWatched || 0) ||
+                i.minutesWatched ||
+                current.minutesWatched,
+              readIssueKeys: mergedReadIssueKeys.length > 0 ? mergedReadIssueKeys : undefined,
+              readIssuesHistory:
+                Object.keys(mergedReadIssuesHistory).length > 0
+                  ? mergedReadIssuesHistory
+                  : undefined,
+              issueRatings:
+                Object.keys(mergedIssueRatings).length > 0 ? mergedIssueRatings : undefined,
               episodeRatings:
                 Object.keys(mergedEpisodeRatings).length > 0 ? mergedEpisodeRatings : undefined,
               seasonRatings:
@@ -1356,6 +1423,103 @@ export const StorageService = {
   async saveCustomStreamingRegion(region: string): Promise<boolean> {
     try {
       await AsyncStorage.setItem(STORAGE_KEYS.CUSTOM_STREAMING_REGION, region);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async getMaturityFilterLevel(): Promise<MaturityFilterLevel> {
+    try {
+      const val = await AsyncStorage.getItem(STORAGE_KEYS.MATURITY_FILTER_LEVEL);
+      if (val === 'strict' || val === 'hide_18' || val === 'show_all') return val;
+      return 'hide_18';
+    } catch {
+      return 'hide_18';
+    }
+  },
+
+  async saveMaturityFilterLevel(level: MaturityFilterLevel): Promise<boolean> {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.MATURITY_FILTER_LEVEL, level);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async getHideDoujinshi(): Promise<boolean> {
+    try {
+      const val = await AsyncStorage.getItem(STORAGE_KEYS.HIDE_DOUJINSHI);
+      return val === null ? true : val === 'true';
+    } catch {
+      return true;
+    }
+  },
+
+  async saveHideDoujinshi(hide: boolean): Promise<boolean> {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.HIDE_DOUJINSHI, String(hide));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async getUserBirthdate(): Promise<string | null> {
+    try {
+      const val = await AsyncStorage.getItem(STORAGE_KEYS.USER_BIRTHDATE);
+      return val && /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async saveUserBirthdate(birthdate: string | null): Promise<boolean> {
+    try {
+      if (!birthdate) {
+        await AsyncStorage.removeItem(STORAGE_KEYS.USER_BIRTHDATE);
+      } else {
+        await AsyncStorage.setItem(STORAGE_KEYS.USER_BIRTHDATE, birthdate);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async getReadingPlatformsStrategy(): Promise<ReadingPlatformDisplayStrategy> {
+    try {
+      const val = await AsyncStorage.getItem(STORAGE_KEYS.READING_PLATFORMS_STRATEGY);
+      if (val === 'all' || val === 'selected' || val === 'none') return val;
+      return 'all';
+    } catch {
+      return 'all';
+    }
+  },
+
+  async saveReadingPlatformsStrategy(strategy: ReadingPlatformDisplayStrategy): Promise<boolean> {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.READING_PLATFORMS_STRATEGY, strategy);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async getMyReadingPlatforms(): Promise<ReadingPlatformId[]> {
+    try {
+      const val = await AsyncStorage.getItem(STORAGE_KEYS.MY_READING_PLATFORMS);
+      if (!val) return ['audible', 'amazon', 'kindle', 'apple_books', 'kobo', 'manga_plus'];
+      return JSON.parse(val) as ReadingPlatformId[];
+    } catch {
+      return ['audible', 'amazon', 'kindle', 'apple_books', 'kobo', 'manga_plus'];
+    }
+  },
+
+  async saveMyReadingPlatforms(platforms: ReadingPlatformId[]): Promise<boolean> {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.MY_READING_PLATFORMS, JSON.stringify(platforms));
       return true;
     } catch {
       return false;

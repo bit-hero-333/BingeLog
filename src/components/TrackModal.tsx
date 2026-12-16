@@ -105,6 +105,11 @@ import {
 } from '@/components/NonVideoMediaSections';
 import { CountryOriginBadge } from '@/components/CountryOriginBadge';
 import { getCountryName } from '@/utils/country';
+import {
+  buildCleanStorefrontLinks,
+  isTrackerSite,
+  RawPlatformMappingInput,
+} from '@/utils/storefronts';
 
 interface TrackModalProps {
   visible: boolean;
@@ -174,6 +179,8 @@ function TrackModalFormContent({
     mySubscribedProviders,
     streamingRegionStrategy,
     customStreamingRegion,
+    readingPlatformsStrategy,
+    myReadingPlatforms,
   } = useMedia();
 
   const textScale = getTextScale(sizingConfig.textSize);
@@ -196,6 +203,9 @@ function TrackModalFormContent({
     return 'region';
   });
   const [worldwideFilterCountry, setWorldwideFilterCountry] = useState<string>('ALL');
+  const [nonVideoWorldwide, setNonVideoWorldwide] = useState<boolean>(
+    streamingRegionStrategy === 'worldwide'
+  );
   const [showRegionPickerModal, setShowRegionPickerModal] = useState<boolean>(false);
   const [showStreamModeDropdown, setShowStreamModeDropdown] = useState<boolean>(false);
 
@@ -325,11 +335,15 @@ function TrackModalFormContent({
   const [totalAudioSeconds, setTotalAudioSeconds] = useState<number | null>(
     existingRecord?.totalAudioSeconds ?? discoverItem?.totalAudioSeconds ?? null
   );
-  const [editionId, setEditionId] = useState<number | null>(existingRecord?.editionId ?? null);
-  const [editionFormat, setEditionFormat] = useState<string | undefined>(
-    existingRecord?.editionFormat
+  const [editionId, setEditionId] = useState<number | null>(
+    existingRecord?.editionId ?? discoverItem?.editionId ?? null
   );
-  const [isbn, setIsbn] = useState<string | undefined>(existingRecord?.isbn);
+  const [editionFormat, setEditionFormat] = useState<string | undefined>(
+    existingRecord?.editionFormat ?? discoverItem?.editionFormat
+  );
+  const [isbn, setIsbn] = useState<string | undefined>(
+    existingRecord?.isbn ?? discoverItem?.isbn
+  );
   const [seriesId, setSeriesId] = useState<number | null>(
     existingRecord?.seriesId ?? discoverItem?.seriesId ?? null
   );
@@ -3341,99 +3355,124 @@ function TrackModalFormContent({
   // 2. Unified Rich Media Details (tagline, genres, series/trailers, synopsis, carousel, credits box, availability)
   const renderNonVideoWhereToAccess = () => {
     const isBookOrAudio = mediaType === 'book' || mediaType === 'audiobook';
-    const linksToShow: { label: string; url: string; sub?: string; group?: string }[] = [];
-    const seenUrls = new Set<string>();
-
-    const pushLink = (entry: { label: string; url: string; sub?: string; group?: string }) => {
-      if (!entry.url || seenUrls.has(entry.url)) return;
-      seenUrls.add(entry.url);
-      linksToShow.push(entry);
-    };
+    const rawMappings: RawPlatformMappingInput[] = [];
+    const extraPublishers: { label: string; url: string; sub?: string }[] = [];
 
     if (isBookOrAudio) {
-      (bookDetail?.platformLinks || []).forEach((pl) => {
-        pushLink({
-          label: pl.platformName,
-          url: pl.url,
-          group: pl.platformName === 'Hardcover' ? 'Source' : 'Read / Listen / Track',
-        });
-      });
-      if (externalUrl && !seenUrls.has(externalUrl)) {
-        pushLink({ label: 'Hardcover', url: externalUrl, group: 'Source' });
+      const relevantEditions =
+        mediaType === 'audiobook'
+          ? bookDetail?.audiobookEditions || []
+          : (bookDetail?.editions || []).filter((e) => !e.audioSeconds || e.pages);
+      const selectedEdition = relevantEditions.find((e) => e.id === editionId);
+      if (selectedEdition?.platformLinks) {
+        selectedEdition.platformLinks.forEach((pl) =>
+          rawMappings.push({
+            platformName: pl.platformName,
+            url: pl.url,
+            externalId: pl.externalId,
+            countryCode: pl.countryCode || selectedEdition.countryCode,
+          })
+        );
       }
-    } else if (mediaType === 'manga') {
-      (mangaDetail?.publishers || [])
-        .filter((p) => p.url && p.type === 'English')
-        .forEach((p) => {
-          pushLink({
-            label: p.name,
-            url: p.url!,
-            sub: p.notes,
-            group: 'Official English Publishers',
+      relevantEditions.forEach((ed) => {
+        (ed.platformLinks || []).forEach((pl) => {
+          rawMappings.push({
+            platformName: pl.platformName,
+            url: pl.url,
+            externalId: pl.externalId,
+            countryCode: pl.countryCode || ed.countryCode,
           });
         });
+      });
+      (bookDetail?.platformLinks || []).forEach((pl) => {
+        rawMappings.push({
+          platformName: pl.platformName,
+          url: pl.url,
+          externalId: pl.externalId,
+          countryCode: pl.countryCode,
+        });
+      });
+    } else if (mediaType === 'manga') {
+      const seenPubNames = new Set<string>();
+      (mangaDetail?.publishers || [])
+        .filter((p) => p.url && p.type === 'English' && !isTrackerSite(p.name, p.url))
+        .forEach((p) => {
+          const cleanName = p.name.trim();
+          const key = cleanName.toLowerCase();
+          if (cleanName && !seenPubNames.has(key)) {
+            seenPubNames.add(key);
+            extraPublishers.push({
+              label: cleanName,
+              url: p.url!,
+              sub: p.notes,
+            });
+          }
+        });
       (mangaDetail?.officialLinks || []).forEach((ol) => {
-        pushLink({
-          label: ol.label,
+        rawMappings.push({
+          platformName: ol.label,
           url: ol.url,
-          group: ol.group,
+          countryCode: displayOriginCountry,
         });
       });
       (crossProviderLinks?.links || []).forEach((cl) => {
-        pushLink({
-          label: cl.platformName,
+        rawMappings.push({
+          platformName: cl.platformName,
           url: cl.url,
-          group: 'Buy / Print Editions (via Hardcover)',
+          externalId: cl.externalId,
+          countryCode: cl.countryCode,
         });
       });
-      if (crossProviderLinks?.hardcoverUrl) {
-        pushLink({
-          label: 'Hardcover',
-          url: crossProviderLinks.hardcoverUrl,
-          group: 'Buy / Print Editions (via Hardcover)',
-        });
-      }
-      if (externalUrl) {
-        pushLink({ label: 'MangaUpdates', url: externalUrl, group: 'Source' });
-      }
     } else if (mediaType === 'comic') {
       (crossProviderLinks?.links || []).forEach((cl) => {
-        pushLink({
-          label: cl.platformName,
+        rawMappings.push({
+          platformName: cl.platformName,
           url: cl.url,
-          group: 'Buy / Collected Editions (via Hardcover)',
+          externalId: cl.externalId,
+          countryCode: cl.countryCode,
         });
       });
-      if (crossProviderLinks?.hardcoverUrl) {
-        pushLink({
-          label: 'Hardcover',
-          url: crossProviderLinks.hardcoverUrl,
-          group: 'Buy / Collected Editions (via Hardcover)',
-        });
-      }
-      if (externalUrl) {
-        pushLink({ label: 'Metron', url: externalUrl, group: 'Source' });
-      }
     }
 
-    if (linksToShow.length === 0 && !isbn) return null;
+    const storefrontLinks = buildCleanStorefrontLinks({
+      rawMappings,
+      title,
+      mediaType,
+      isbnOrAsin: isbn,
+      activeRegion: activeStreamRegion,
+      worldwide: nonVideoWorldwide,
+      displayStrategy: readingPlatformsStrategy,
+      selectedPlatforms: myReadingPlatforms,
+      defaultEditionCountry: displayOriginCountry,
+    });
+
+    const sourceLink: { label: string; url: string } | null = isBookOrAudio
+      ? externalUrl
+        ? { label: 'Hardcover', url: externalUrl }
+        : bookDetail?.slug
+        ? { label: 'Hardcover', url: `https://hardcover.app/books/${bookDetail.slug}` }
+        : null
+      : mediaType === 'manga' && externalUrl
+      ? { label: 'MangaUpdates', url: externalUrl }
+      : mediaType === 'comic' && externalUrl
+      ? { label: 'Metron', url: externalUrl }
+      : null;
+
+    if (
+      storefrontLinks.length === 0 &&
+      extraPublishers.length === 0 &&
+      !sourceLink &&
+      !isbn
+    ) {
+      return null;
+    }
 
     const sectionHeading =
       mediaType === 'audiobook'
         ? 'Where to Listen & Buy'
-        : mediaType === 'book'
-        ? 'Where to Read & Buy'
-        : mediaType === 'manga'
+        : mediaType === 'book' || mediaType === 'manga'
         ? 'Where to Read & Buy'
         : 'Source & Editions';
-
-    const grouped = new Map<string, { label: string; url: string; sub?: string }[]>();
-    linksToShow.forEach((l) => {
-      const g = l.group || 'Links';
-      const arr = grouped.get(g) || [];
-      arr.push(l);
-      grouped.set(g, arr);
-    });
 
     return (
       <View style={[styles.streamingSection, { borderTopColor: colors.divider }]}>
@@ -3448,18 +3487,39 @@ function TrackModalFormContent({
               {sectionHeading}
             </Text>
           </View>
+
+          {readingPlatformsStrategy !== 'none' && (storefrontLinks.length > 0 || nonVideoWorldwide) && (
+            <Pressable
+              style={[
+                styles.streamDropdownBtn,
+                { backgroundColor: colors.card, borderColor: colors.cardBorder },
+              ]}
+              onPress={() => {
+                triggerHaptic('selection');
+                setNonVideoWorldwide((prev) => !prev);
+              }}>
+              <Ionicons
+                name={nonVideoWorldwide ? 'globe-outline' : 'location-outline'}
+                size={12}
+                color={colors.primary}
+              />
+              <Text style={{ fontWeight: '600', color: colors.text, fontSize: 11 * textScale }}>
+                {nonVideoWorldwide ? 'Worldwide' : activeStreamRegion}
+              </Text>
+            </Pressable>
+          )}
         </View>
 
         <View style={{ marginTop: 10, gap: 10 }}>
-          {Array.from(grouped.entries()).map(([groupName, entries]) => (
-            <View key={groupName} style={styles.providerCategoryGroup}>
+          {storefrontLinks.length > 0 && (
+            <View style={styles.providerCategoryGroup}>
               <Text style={[styles.providerCategoryLabel, { color: colors.textMuted, fontSize: 10 * textScale }]}>
-                {groupName.toUpperCase()}
+                {mediaType === 'audiobook' ? 'LISTEN & BUY' : 'READ & BUY'}
               </Text>
               <View style={styles.providerChipsWrap}>
-                {entries.map((entry) => (
+                {storefrontLinks.map((entry) => (
                   <Pressable
-                    key={`${groupName}-${entry.url}-${entry.label}`}
+                    key={entry.id}
                     style={({ pressed }) => [
                       styles.providerChip,
                       {
@@ -3474,7 +3534,47 @@ function TrackModalFormContent({
                       triggerHaptic('selection');
                       void Linking.openURL(entry.url);
                     }}>
-                    <Ionicons name="open-outline" size={12 * providerScale} color={colors.primary} />
+                    <Ionicons name={entry.icon} size={13 * providerScale} color={colors.primary} />
+                    <View style={styles.providerChipTextCol}>
+                      <Text
+                        style={[styles.providerNameText, { fontSize: 11.5 * textScale, color: colors.text }]}
+                        numberOfLines={1}>
+                        {entry.platformName}
+                      </Text>
+                    </View>
+                    {nonVideoWorldwide && entry.countryCode ? (
+                      <CountryOriginBadge countryCode={entry.countryCode} size="small" />
+                    ) : null}
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {readingPlatformsStrategy !== 'none' && extraPublishers.length > 0 && (
+            <View style={styles.providerCategoryGroup}>
+              <Text style={[styles.providerCategoryLabel, { color: colors.textMuted, fontSize: 10 * textScale }]}>
+                OFFICIAL ENGLISH PUBLISHERS
+              </Text>
+              <View style={styles.providerChipsWrap}>
+                {extraPublishers.map((entry) => (
+                  <Pressable
+                    key={`pub-${entry.label}`}
+                    style={({ pressed }) => [
+                      styles.providerChip,
+                      {
+                        paddingVertical: 5 * providerScale,
+                        paddingHorizontal: 9 * providerScale,
+                        backgroundColor: colors.card,
+                        borderColor: colors.cardBorder,
+                      },
+                      pressed && { opacity: 0.78 },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      void Linking.openURL(entry.url);
+                    }}>
+                    <Ionicons name="book-outline" size={12 * providerScale} color={colors.primary} />
                     <View style={styles.providerChipTextCol}>
                       <Text
                         style={[styles.providerNameText, { fontSize: 11.5 * textScale, color: colors.text }]}
@@ -3493,7 +3593,39 @@ function TrackModalFormContent({
                 ))}
               </View>
             </View>
-          ))}
+          )}
+
+          {sourceLink && (
+            <View style={styles.providerCategoryGroup}>
+              <Text style={[styles.providerCategoryLabel, { color: colors.textMuted, fontSize: 10 * textScale }]}>
+                SOURCE
+              </Text>
+              <View style={styles.providerChipsWrap}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.providerChip,
+                    {
+                      paddingVertical: 5 * providerScale,
+                      paddingHorizontal: 9 * providerScale,
+                      backgroundColor: colors.card,
+                      borderColor: colors.cardBorder,
+                    },
+                    pressed && { opacity: 0.78 },
+                  ]}
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    void Linking.openURL(sourceLink.url);
+                  }}>
+                  <Ionicons name="open-outline" size={12 * providerScale} color={colors.primary} />
+                  <Text
+                    style={[styles.providerNameText, { fontSize: 11.5 * textScale, color: colors.text }]}
+                    numberOfLines={1}>
+                    {sourceLink.label}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
 
           {isbn ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>

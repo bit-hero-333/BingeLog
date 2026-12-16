@@ -38,6 +38,7 @@ export interface SyncManifestPayload {
   kind: 'manifest';
   version: string;
   timestamp: string;
+  sessionId?: string;
   deviceLabel?: string;
   itemCount: number;
   manifest: SyncManifestEntry[];
@@ -50,6 +51,7 @@ export interface SyncChangesRequestPayload {
   kind: 'sync_request';
   version: string;
   timestamp: string;
+  sessionId?: string;
   mode: 'merge' | 'replace';
   needKeys: string[];
   itemsForA: TrackedItem[];
@@ -61,6 +63,7 @@ export interface SyncChangesResponsePayload {
   kind: 'sync_response';
   version: string;
   timestamp: string;
+  sessionId?: string;
   itemsForB: TrackedItem[];
   deletedItems: DeletedItemsMap;
 }
@@ -257,6 +260,7 @@ export function computeItemChecksum(item: TrackedItem): string {
     ts: item.totalSeasons || 0,
     rm: item.runtimeMinutes || 0,
     mw: item.minutesWatched || 0,
+    sw: item.secondsWatched || 0,
     rc: item.rewatchCount || 0,
     iap: item.isAlsoPlanned ? 1 : 0,
     ohd: item.onHoldDays || 0,
@@ -302,6 +306,8 @@ export function computeItemChecksum(item: TrackedItem): string {
     ...(item.totalVolumes != null ? { tvl: item.totalVolumes } : {}),
     ...(item.mangaType ? { mt: item.mangaType } : {}),
     ...(item.mangaStatus ? { ms: item.mangaStatus } : {}),
+    ...(item.seriesId != null ? { sid: item.seriesId } : {}),
+    ...(item.originCountry ? { oc: item.originCountry } : {}),
     ...(item.externalUrl ? { eu: item.externalUrl } : {}),
   });
 
@@ -315,7 +321,8 @@ export function buildSyncManifestPayload(
   trackedItems: TrackedItem[],
   deletedItems: DeletedItemsMap = {},
   settings?: SyncSettingsPayload,
-  deviceLabel?: string
+  deviceLabel?: string,
+  sessionId?: string
 ): SyncManifestPayload {
   const manifest: SyncManifestEntry[] = trackedItems.map((item) => ({
     key: `${item.mediaType}_${item.id}`,
@@ -329,8 +336,9 @@ export function buildSyncManifestPayload(
   return {
     app: 'BingeLog',
     kind: 'manifest',
-    version: '0.44.0',
+    version: '0.46.0',
     timestamp: new Date().toISOString(),
+    ...(sessionId ? { sessionId } : {}),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
     manifest,
@@ -350,7 +358,7 @@ export function buildSyncPayload(
 ): SyncPayload {
   return {
     app: 'BingeLog',
-    version: '0.44.0',
+    version: '0.46.0',
     timestamp: new Date().toISOString(),
     deviceLabel: deviceLabel || 'BingeLog Device',
     itemCount: trackedItems.length,
@@ -527,15 +535,25 @@ type FetchObjectResult =
   | { status: 'ready'; data: any }
   | { status: 'error'; error: string };
 
+interface RelayFetchOptions {
+  sinceUnixSec?: number;
+  expectedSessionId?: string;
+}
+
 async function fetchRelayObjectFromTopic(
   topic: string,
-  timeoutMs: number
+  timeoutMs: number,
+  options?: RelayFetchOptions
 ): Promise<FetchObjectResult> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const url = `${NTFY_BASE_URL}/${topic}/json?poll=1`;
+    const sinceQuery =
+      options?.sinceUnixSec != null && Number.isFinite(options.sinceUnixSec)
+        ? `&since=${Math.max(0, Math.floor(options.sinceUnixSec))}`
+        : '';
+    const url = `${NTFY_BASE_URL}/${topic}/json?poll=1${sinceQuery}`;
 
     const res = await fetchWithRetry(url, { method: 'GET', signal: controller.signal }, 1, timeoutMs);
 
@@ -631,6 +649,13 @@ async function fetchRelayObjectFromTopic(
 
       try {
         const parsedObj = JSON.parse(decompressedJson);
+        if (
+          options?.expectedSessionId &&
+          typeof parsedObj?.sessionId === 'string' &&
+          parsedObj.sessionId !== options.expectedSessionId
+        ) {
+          return { status: 'empty' };
+        }
         return { status: 'ready', data: parsedObj };
       } catch {
         return { status: 'error', error: 'Decompressed payload is not valid JSON.' };
@@ -638,6 +663,13 @@ async function fetchRelayObjectFromTopic(
     }
 
     // Uncompressed JSON object (legacy clients)
+    if (
+      options?.expectedSessionId &&
+      typeof latestData?.sessionId === 'string' &&
+      latestData.sessionId !== options.expectedSessionId
+    ) {
+      return { status: 'empty' };
+    }
     return { status: 'ready', data: latestData };
   } catch (err: any) {
     return {
@@ -728,7 +760,8 @@ export async function fetchRelayPayload(
  */
 export async function pollRelayReply(
   code: string,
-  timeoutMs = 8000
+  timeoutMs = 8000,
+  options?: RelayFetchOptions
 ): Promise<{
   found: boolean;
   kind?: 'sync_request' | 'full';
@@ -736,7 +769,7 @@ export async function pollRelayReply(
   payload?: SyncPayload;
   error?: string;
 }> {
-  const result = await fetchRelayObjectFromTopic(getReplyTopicName(code), timeoutMs);
+  const result = await fetchRelayObjectFromTopic(getReplyTopicName(code), timeoutMs, options);
   if (result.status === 'ready') {
     if (isSyncRequestPayload(result.data)) {
       return { found: true, kind: 'sync_request', request: result.data };
@@ -758,13 +791,14 @@ export async function pollRelayReply(
  */
 export async function pollRelayChangesResponse(
   code: string,
-  timeoutMs = 10000
+  timeoutMs = 10000,
+  options?: RelayFetchOptions
 ): Promise<{
   found: boolean;
   response?: SyncChangesResponsePayload;
   error?: string;
 }> {
-  const result = await fetchRelayObjectFromTopic(getChangesTopicName(code), timeoutMs);
+  const result = await fetchRelayObjectFromTopic(getChangesTopicName(code), timeoutMs, options);
   if (result.status === 'ready') {
     if (isSyncResponsePayload(result.data)) {
       return { found: true, response: result.data };
@@ -813,6 +847,7 @@ export function compressPayloadForQr(payload: SyncPayload): string {
       wk: item.watchedEpisodeKeys,
       rm: item.runtimeMinutes,
       mw: item.minutesWatched,
+      sw: item.secondsWatched,
       rc: item.rewatchCount,
       ad: item.addedAt,
       sa: item.startedAt,
@@ -856,6 +891,8 @@ export function compressPayloadForQr(payload: SyncPayload): string {
       ...(item.totalVolumes != null ? { tvl: item.totalVolumes } : {}),
       ...(item.mangaType ? { mt: item.mangaType } : {}),
       ...(item.mangaStatus ? { ms: item.mangaStatus } : {}),
+      ...(item.seriesId != null ? { sid: item.seriesId } : {}),
+      ...(item.originCountry ? { oc: item.originCountry } : {}),
       ...(item.externalUrl ? { eu: item.externalUrl } : {}),
     })),
     ...(payload.deletedItems && Object.keys(payload.deletedItems).length > 0
@@ -896,6 +933,7 @@ export function decompressQrPayload(compressedStr: string): SyncPayload | null {
         watchedEpisodeKeys: item.wk,
         runtimeMinutes: item.rm,
         minutesWatched: item.mw,
+        secondsWatched: (item as any).sw,
         rewatchCount: item.rc,
         addedAt: item.ad || new Date().toISOString(),
         startedAt: item.sa,
@@ -935,12 +973,14 @@ export function decompressQrPayload(compressedStr: string): SyncPayload | null {
         ...((item as any).tvl != null ? { totalVolumes: (item as any).tvl } : {}),
         ...((item as any).mt ? { mangaType: (item as any).mt } : {}),
         ...((item as any).ms ? { mangaStatus: (item as any).ms } : {}),
+        ...((item as any).sid != null ? { seriesId: (item as any).sid } : {}),
+        ...((item as any).oc ? { originCountry: (item as any).oc } : {}),
         ...((item as any).eu ? { externalUrl: (item as any).eu } : {}),
       }));
 
       return {
         app: 'BingeLog',
-        version: '0.44.0',
+        version: '0.46.0',
         timestamp: raw.t || new Date().toISOString(),
         deviceLabel: raw.d,
         itemCount: trackedItems.length,
@@ -1015,17 +1055,46 @@ function computePairCounts(a: TrackedItem, b: TrackedItem) {
     }
   }
 
+  const aIssueKeys = new Set(a.readIssueKeys || []);
+  const bIssueKeys = new Set(b.readIssueKeys || []);
+  let aHasExtraIssues = false;
+  for (const k of aIssueKeys) {
+    if (!bIssueKeys.has(k)) {
+      aHasExtraIssues = true;
+      break;
+    }
+  }
+  let bHasExtraIssues = false;
+  for (const k of bIssueKeys) {
+    if (!aIssueKeys.has(k)) {
+      bHasExtraIssues = true;
+      break;
+    }
+  }
+
   const aHasHigherProgress =
     (a.currentProgress || 0) > (b.currentProgress || 0) ||
     (a.minutesWatched || 0) > (b.minutesWatched || 0) ||
+    (a.secondsWatched || 0) > (b.secondsWatched || 0) ||
+    (a.pagesRead || 0) > (b.pagesRead || 0) ||
+    (a.listenedSeconds || 0) > (b.listenedSeconds || 0) ||
+    (a.chaptersRead || 0) > (b.chaptersRead || 0) ||
+    (a.volumesRead || 0) > (b.volumesRead || 0) ||
     (a.rewatchCount || 0) > (b.rewatchCount || 0) ||
-    aHasExtraEps;
+    aHasExtraEps ||
+    aHasExtraIssues;
 
   const bHasHigherProgress =
     (b.currentProgress || 0) > (a.currentProgress || 0) ||
     (b.minutesWatched || 0) > (a.minutesWatched || 0) ||
+    (b.secondsWatched || 0) > (a.secondsWatched || 0) ||
+    (b.pagesRead || 0) > (a.pagesRead || 0) ||
+    (b.listenedSeconds || 0) > (a.listenedSeconds || 0) ||
+    (b.chaptersRead || 0) > (a.chaptersRead || 0) ||
+    (b.volumesRead || 0) > (a.volumesRead || 0) ||
     (b.rewatchCount || 0) > (a.rewatchCount || 0) ||
-    bHasExtraEps;
+    bHasExtraEps ||
+    bHasExtraIssues;
 
   const isStatusChange = a.status !== b.status;
   const isScoreChange = a.userScore !== b.userScore;
@@ -1034,8 +1103,17 @@ function computePairCounts(a: TrackedItem, b: TrackedItem) {
     JSON.stringify(a.episodeRatings || {}) !== JSON.stringify(b.episodeRatings || {});
   const isSeasonRatingDiff =
     JSON.stringify(a.seasonRatings || {}) !== JSON.stringify(b.seasonRatings || {});
+  const isIssueRatingDiff =
+    JSON.stringify(a.issueRatings || {}) !== JSON.stringify(b.issueRatings || {});
+  const isEditionDiff = (a.editionId || 0) !== (b.editionId || 0);
   const anyMetadataDiff =
-    isStatusChange || isScoreChange || isNotesChange || isEpisodeRatingDiff || isSeasonRatingDiff;
+    isStatusChange ||
+    isScoreChange ||
+    isNotesChange ||
+    isEpisodeRatingDiff ||
+    isSeasonRatingDiff ||
+    isIssueRatingDiff ||
+    isEditionDiff;
 
   const aTs = Date.parse(a.updatedAt || '') || 0;
   const bTs = Date.parse(b.updatedAt || '') || 0;
@@ -1332,6 +1410,21 @@ export function mergeLibraries(
         ...(newer.seasonRatings || {}),
       };
 
+      const mergedReadIssueKeys = new Set<string>([
+        ...(older.readIssueKeys || []),
+        ...(newer.readIssueKeys || []),
+      ]);
+
+      const mergedReadIssuesHistory = {
+        ...(older.readIssuesHistory || {}),
+        ...(newer.readIssuesHistory || {}),
+      };
+
+      const mergedIssueRatings = {
+        ...(older.issueRatings || {}),
+        ...(newer.issueRatings || {}),
+      };
+
       const progress = Math.max(
         existing.currentProgress || 0,
         inc.currentProgress || 0,
@@ -1340,7 +1433,28 @@ export function mergeLibraries(
 
       const rewatch = Math.max(existing.rewatchCount || 0, inc.rewatchCount || 0);
       const minutes = Math.max(existing.minutesWatched || 0, inc.minutesWatched || 0);
+      const secondsWatched = Math.max(existing.secondsWatched || 0, inc.secondsWatched || 0);
       const onHoldDays = Math.max(existing.onHoldDays || 0, inc.onHoldDays || 0);
+
+      const totalPages =
+        newer.totalPages != null && newer.totalPages > 0 ? newer.totalPages : older.totalPages;
+      const totalAudioSeconds =
+        newer.totalAudioSeconds != null && newer.totalAudioSeconds > 0
+          ? newer.totalAudioSeconds
+          : older.totalAudioSeconds;
+      const totalChapters =
+        newer.totalChapters != null && newer.totalChapters > 0
+          ? newer.totalChapters
+          : older.totalChapters;
+      const totalVolumes =
+        newer.totalVolumes != null && newer.totalVolumes > 0
+          ? newer.totalVolumes
+          : older.totalVolumes;
+
+      let pagesRead = Math.max(existing.pagesRead || 0, inc.pagesRead || 0);
+      let listenedSeconds = Math.max(existing.listenedSeconds || 0, inc.listenedSeconds || 0);
+      let chaptersRead = Math.max(existing.chaptersRead || 0, inc.chaptersRead || 0);
+      const volumesRead = Math.max(existing.volumesRead || 0, inc.volumesRead || 0);
 
       // Scalar preferences resolve symmetrically with fresher timestamp winning
       const score = newer.userScore > 0 ? newer.userScore : older.userScore;
@@ -1361,6 +1475,28 @@ export function mergeLibraries(
         }
       }
 
+      if (status === 'completed') {
+        if (newer.mediaType === 'book' && pagesRead === 0 && totalPages && totalPages > 0) {
+          pagesRead = totalPages;
+        }
+        if (
+          newer.mediaType === 'audiobook' &&
+          listenedSeconds === 0 &&
+          totalAudioSeconds &&
+          totalAudioSeconds > 0
+        ) {
+          listenedSeconds = totalAudioSeconds;
+        }
+        if (
+          newer.mediaType === 'manga' &&
+          chaptersRead === 0 &&
+          totalChapters &&
+          totalChapters > 0
+        ) {
+          chaptersRead = totalChapters;
+        }
+      }
+
       const maxTs = Math.max(existingTs, incomingTs);
 
       map.set(key, {
@@ -1377,6 +1513,25 @@ export function mergeLibraries(
         episodeRatings: Object.keys(mergedEpisodeRatings).length > 0 ? mergedEpisodeRatings : undefined,
         seasonRatings: Object.keys(mergedSeasonRatings).length > 0 ? mergedSeasonRatings : undefined,
         minutesWatched: minutes > 0 ? minutes : undefined,
+        secondsWatched: secondsWatched > 0 ? secondsWatched : undefined,
+        totalPages,
+        pagesRead: pagesRead > 0 ? pagesRead : newer.pagesRead ?? older.pagesRead,
+        totalAudioSeconds,
+        listenedSeconds:
+          listenedSeconds > 0 ? listenedSeconds : newer.listenedSeconds ?? older.listenedSeconds,
+        editionId: newer.editionId ?? older.editionId,
+        editionFormat: newer.editionFormat || older.editionFormat,
+        isbn: newer.isbn || older.isbn,
+        readIssueKeys:
+          mergedReadIssueKeys.size > 0 ? Array.from(mergedReadIssueKeys) : undefined,
+        readIssuesHistory:
+          Object.keys(mergedReadIssuesHistory).length > 0 ? mergedReadIssuesHistory : undefined,
+        issueRatings:
+          Object.keys(mergedIssueRatings).length > 0 ? mergedIssueRatings : undefined,
+        totalChapters,
+        chaptersRead: chaptersRead > 0 ? chaptersRead : newer.chaptersRead ?? older.chaptersRead,
+        totalVolumes,
+        volumesRead: volumesRead > 0 ? volumesRead : newer.volumesRead ?? older.volumesRead,
         rewatchCount: rewatch > 0 ? rewatch : undefined,
         startedAt: pickEarliestIso(existing.startedAt, inc.startedAt),
         finishedAt: newer.finishedAt || older.finishedAt,
