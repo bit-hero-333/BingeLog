@@ -218,8 +218,6 @@ export default function SettingsScreen() {
     toggleReadingPlatform,
     maturityFilterLevel,
     setMaturityFilterLevel,
-    hideDoujinshi,
-    setHideDoujinshi,
     userBirthdate,
     setUserBirthdate,
   } = useMedia();
@@ -2700,7 +2698,6 @@ export default function SettingsScreen() {
                   : maturityFilterLevel === 'hide_18'
                   ? 'Hide 18+ Only'
                   : 'Show All'}
-                {hideDoujinshi || maturityFilterLevel === 'strict' ? ' • Doujinshi Hidden' : ''}
               </Text>
             </View>
           </View>
@@ -2764,38 +2761,6 @@ export default function SettingsScreen() {
                   </Pressable>
                 );
               })}
-            </View>
-
-            <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder }]} />
-
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                paddingVertical: 4,
-              }}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={{ fontSize: 13.5 * textScale, fontWeight: '600', color: colors.text }}>
-                  Hide Doujinshi
-                </Text>
-                <Text style={{ fontSize: 11.5 * textScale, color: colors.textSecondary }}>
-                  {maturityFilterLevel === 'strict'
-                    ? 'Locked ON while Hide 16+ & 18+ is active.'
-                    : 'Exclude self-published doujinshi results from search.'}
-                </Text>
-              </View>
-              <Switch
-                value={maturityFilterLevel === 'strict' ? true : hideDoujinshi}
-                disabled={maturityFilterLevel === 'strict'}
-                onValueChange={(val) => {
-                  triggerHaptic('selection');
-                  void setHideDoujinshi(val);
-                }}
-                trackColor={{ false: colors.cardBorder, true: colors.primary }}
-                thumbColor="#ffffff"
-              />
             </View>
 
             {userBirthdate ? (

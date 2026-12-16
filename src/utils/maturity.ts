@@ -55,11 +55,10 @@ export function isUserAdultVerified(birthdate?: string | null): boolean {
 }
 
 /**
- * Build MangaUpdates search exclusion arrays matching the user's maturity settings.
+ * Build MangaUpdates search exclusion arrays matching the user's maturity level.
  */
 export function getMangaUpdatesMaturityParams(
-  level: MaturityFilterLevel,
-  hideDoujinshi: boolean
+  level: MaturityFilterLevel
 ): { excludeGenres: string[]; filterTypes: string[] } {
   if (level === 'strict') {
     return {
@@ -69,15 +68,13 @@ export function getMangaUpdatesMaturityParams(
   }
   if (level === 'hide_18') {
     return {
-      excludeGenres: hideDoujinshi
-        ? ['Hentai', 'Smut', 'Adult', 'Doujinshi']
-        : ['Hentai', 'Smut', 'Adult'],
-      filterTypes: hideDoujinshi ? ['Doujinshi'] : [],
+      excludeGenres: ['Hentai', 'Smut', 'Adult', 'Doujinshi'],
+      filterTypes: ['Doujinshi'],
     };
   }
   return {
-    excludeGenres: hideDoujinshi ? ['Doujinshi'] : [],
-    filterTypes: hideDoujinshi ? ['Doujinshi'] : [],
+    excludeGenres: [],
+    filterTypes: [],
   };
 }
 
@@ -93,10 +90,16 @@ export function isMatureContentFiltered(
     mangaType?: string;
     isAdult?: boolean;
   },
-  level: MaturityFilterLevel,
-  hideDoujinshi: boolean
+  level: MaturityFilterLevel
 ): boolean {
-  const shouldHideDoujin = level === 'strict' || hideDoujinshi;
+  if (level === 'show_all') {
+    return false;
+  }
+
+  if (entry.isAdult) {
+    return true;
+  }
+
   const hay = [
     entry.title || '',
     entry.rating || '',
@@ -107,15 +110,7 @@ export function isMatureContentFiltered(
     .join(' ')
     .toLowerCase();
 
-  if (shouldHideDoujin && hay.includes('doujinshi')) {
-    return true;
-  }
-
-  if (level === 'show_all') {
-    return false;
-  }
-
-  if (entry.isAdult) {
+  if (hay.includes('doujinshi')) {
     return true;
   }
 

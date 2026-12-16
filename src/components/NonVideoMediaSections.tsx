@@ -89,14 +89,6 @@ export function BookProgressSection({
       {/* Direct Number Input + Steppers */}
       <View style={styles.stepperInputRow}>
         <Pressable
-          style={[styles.stepBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-          onPress={() => {
-            triggerHaptic('selection');
-            onChangePagesRead(Math.max(0, pagesRead - 10));
-          }}>
-          <Text style={[styles.stepBtnText, { color: colors.textSecondary }]}>-10</Text>
-        </Pressable>
-        <Pressable
           style={[styles.stepBtn, { backgroundColor: colors.primary }]}
           onPress={() => {
             triggerHaptic('selection');
@@ -128,14 +120,6 @@ export function BookProgressSection({
             onChangePagesRead(pagesRead + 1);
           }}>
           <Ionicons name="add" size={16} color="#ffffff" />
-        </Pressable>
-        <Pressable
-          style={[styles.stepBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-          onPress={() => {
-            triggerHaptic('selection');
-            onChangePagesRead(pagesRead + 10);
-          }}>
-          <Text style={[styles.stepBtnText, { color: colors.textSecondary }]}>+10</Text>
         </Pressable>
       </View>
 
@@ -276,41 +260,6 @@ export function AudiobookProgressSection({
 
       <View style={styles.quickActionsRow}>
         <Pressable
-          style={[styles.quickPill, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-          onPress={() => {
-            triggerHaptic('selection');
-            onChangeSeconds(Math.max(0, listenedSeconds - 15 * 60));
-          }}>
-          <Text style={[styles.quickPillText, { color: colors.textSecondary }]}>-15m</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.quickPill, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-          onPress={() => {
-            triggerHaptic('selection');
-            onChangeSeconds(listenedSeconds + 15 * 60);
-          }}>
-          <Text style={[styles.quickPillText, { color: colors.textSecondary }]}>+15m</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.quickPill, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-          onPress={() => {
-            triggerHaptic('selection');
-            onChangeSeconds(listenedSeconds + 30 * 60);
-          }}>
-          <Text style={[styles.quickPillText, { color: colors.textSecondary }]}>+30m</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.quickPill, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-          onPress={() => {
-            triggerHaptic('selection');
-            onChangeSeconds(listenedSeconds + 60 * 60);
-          }}>
-          <Text style={[styles.quickPillText, { color: colors.textSecondary }]}>+1h</Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.quickActionsRow}>
-        <Pressable
           style={[styles.quickPill, { backgroundColor: colors.primaryBg, borderColor: colors.primary }]}
           onPress={() => {
             triggerHaptic('selection');
@@ -328,6 +277,16 @@ export function AudiobookProgressSection({
             }}>
             <Ionicons name="checkmark-done" size={14} color={colors.text} />
             <Text style={[styles.quickPillText, { color: colors.text }]}>Mark Finished</Text>
+          </Pressable>
+        ) : null}
+        {listenedSeconds > 0 ? (
+          <Pressable
+            style={[styles.quickPill, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+            onPress={() => {
+              triggerHaptic('selection');
+              onChangeSeconds(0);
+            }}>
+            <Text style={[styles.quickPillText, { color: colors.textMuted }]}>Reset</Text>
           </Pressable>
         ) : null}
       </View>
@@ -458,7 +417,7 @@ export function ComicIssuesSection({
                 onMarkAllLoaded();
               }}>
               <Text style={[styles.quickPillText, { color: colors.textSecondary }]}>
-                Mark Loaded ({issues.length})
+                {hasMoreIssues ? `Mark Shown Read (${issues.length})` : 'Mark All Read'}
               </Text>
             </Pressable>
             {readCount > 0 && (
@@ -644,14 +603,6 @@ export function MangaProgressSection({
 
         <View style={styles.stepperInputRow}>
           <Pressable
-            style={[styles.stepBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-            onPress={() => {
-              triggerHaptic('selection');
-              onChangeChapters(Math.max(0, chaptersRead - 10));
-            }}>
-            <Text style={[styles.stepBtnText, { color: colors.textSecondary }]}>-10</Text>
-          </Pressable>
-          <Pressable
             style={[styles.stepBtn, { backgroundColor: colors.primary }]}
             onPress={() => {
               triggerHaptic('selection');
@@ -683,14 +634,6 @@ export function MangaProgressSection({
               onChangeChapters(chaptersRead + 1);
             }}>
             <Ionicons name="add" size={16} color="#ffffff" />
-          </Pressable>
-          <Pressable
-            style={[styles.stepBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-            onPress={() => {
-              triggerHaptic('selection');
-              onChangeChapters(chaptersRead + 10);
-            }}>
-            <Text style={[styles.stepBtnText, { color: colors.textSecondary }]}>+10</Text>
           </Pressable>
         </View>
 

@@ -79,7 +79,6 @@ export default function DiscoverScreen() {
     mySubscribedProviders,
     updateItemReminder,
     maturityFilterLevel,
-    hideDoujinshi,
   } = useMedia();
 
   const textScale = getTextScale(sizingConfig?.textSize);
@@ -547,7 +546,7 @@ export default function DiscoverScreen() {
                 setItems([]);
                 return;
               }
-              const muMaturity = getMangaUpdatesMaturityParams(maturityFilterLevel, hideDoujinshi);
+              const muMaturity = getMangaUpdatesMaturityParams(maturityFilterLevel);
               const filterMuList = <
                 T extends { title?: string; genres?: string[]; type?: string }
               >(
@@ -557,8 +556,7 @@ export default function DiscoverScreen() {
                   (m) =>
                     !isMatureContentFiltered(
                       { title: m.title, genres: m.genres, mangaType: m.type },
-                      maturityFilterLevel,
-                      hideDoujinshi
+                      maturityFilterLevel
                     )
                 );
               if (activeDiscoverFilter.type === 'person') {
@@ -668,8 +666,7 @@ export default function DiscoverScreen() {
                 (book) =>
                   !isMatureContentFiltered(
                     { title: book.title, genres: book.genres, tags: book.tags },
-                    maturityFilterLevel,
-                    hideDoujinshi
+                    maturityFilterLevel
                   )
               );
               mapped = safeItems.map((book) => {
@@ -717,8 +714,7 @@ export default function DiscoverScreen() {
                 (book) =>
                   !isMatureContentFiltered(
                     { title: book.title, genres: book.genres, tags: book.tags },
-                    maturityFilterLevel,
-                    hideDoujinshi
+                    maturityFilterLevel
                   )
               );
               mapped = safeItems.map((book) => {
@@ -768,8 +764,7 @@ export default function DiscoverScreen() {
                 (book) =>
                   !isMatureContentFiltered(
                     { title: book.title, genres: book.genres, tags: book.tags },
-                    maturityFilterLevel,
-                    hideDoujinshi
+                    maturityFilterLevel
                   )
               );
               const audioMatches = safeItems.filter(
@@ -819,8 +814,7 @@ export default function DiscoverScreen() {
                 (book) =>
                   !isMatureContentFiltered(
                     { title: book.title, genres: book.genres, tags: book.tags },
-                    maturityFilterLevel,
-                    hideDoujinshi
+                    maturityFilterLevel
                   )
               );
               const audioMatches = safeItems.filter(
@@ -874,8 +868,7 @@ export default function DiscoverScreen() {
                   (series) =>
                     !isMatureContentFiltered(
                       { title: series.series },
-                      maturityFilterLevel,
-                      hideDoujinshi
+                      maturityFilterLevel
                     )
                 )
                 .map((series) => {
@@ -915,8 +908,7 @@ export default function DiscoverScreen() {
                   (series) =>
                     !isMatureContentFiltered(
                       { title: series.series },
-                      maturityFilterLevel,
-                      hideDoujinshi
+                      maturityFilterLevel
                     )
                 )
                 .map((series) => {
@@ -945,7 +937,7 @@ export default function DiscoverScreen() {
               setItems([]);
               return;
             }
-            const muMaturity = getMangaUpdatesMaturityParams(maturityFilterLevel, hideDoujinshi);
+            const muMaturity = getMangaUpdatesMaturityParams(maturityFilterLevel);
             const res = await MangaUpdatesService.searchSeries(cleanQuery, {
               page: pageToLoad,
               perPage: 25,
@@ -959,8 +951,7 @@ export default function DiscoverScreen() {
                 (m) =>
                   !isMatureContentFiltered(
                     { title: m.title, genres: m.genres, mangaType: m.type },
-                    maturityFilterLevel,
-                    hideDoujinshi
+                    maturityFilterLevel
                   )
               )
               .map((m) => {
@@ -1142,7 +1133,6 @@ export default function DiscoverScreen() {
       multiFilter,
       mySubscribedProviders,
       maturityFilterLevel,
-      hideDoujinshi,
     ]
   );
 

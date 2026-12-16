@@ -2,7 +2,7 @@
   "expo": {
     "name": "BingeLog",
     "slug": "PersonalMediaTracker",
-    "version": "0.46.0",
+    "version": "0.46.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "bingelog",
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.enes.personalmediatracker",
-      "versionCode": 87,
+      "versionCode": 88,
       "permissions": [
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.SCHEDULE_EXACT_ALARM",

@@ -136,6 +136,15 @@ const STOREFRONT_RULES: StorefrontRule[] = [
     displayName: 'AbeBooks',
     icon: 'library-outline',
     keywords: ['abebooks'],
+    domains: {
+      US: 'abebooks.com',
+      GB: 'abebooks.co.uk',
+      UK: 'abebooks.co.uk',
+      DE: 'abebooks.de',
+      FR: 'abebooks.fr',
+      IT: 'abebooks.it',
+      ES: 'iberlibro.com',
+    },
   },
   {
     platformId: 'manga_plus',
@@ -186,6 +195,27 @@ function getDomainForRegion(rule: StorefrontRule, regionCode?: string | null): s
   return rule.domains[cc] || rule.domains.US || 'amazon.com';
 }
 
+function isImageUrl(url?: string): boolean {
+  if (!url) return false;
+  const lower = url.trim().toLowerCase();
+  return (
+    lower.includes('pictures.abebooks.com') ||
+    /\.(jpe?g|png|webp|gif|bmp)(\?.*)?$/i.test(lower)
+  );
+}
+
+function isValidIsbn(value?: string): boolean {
+  if (!value) return false;
+  const cleaned = value.replace(/[\s-]+/g, '').toUpperCase();
+  return /^(97[89]\d{10}|\d{9}[\dX])$/.test(cleaned);
+}
+
+function isValidAsin(value?: string): boolean {
+  if (!value) return false;
+  const cleaned = value.trim().toUpperCase();
+  return /^[A-Z0-9]{10}$/.test(cleaned);
+}
+
 function buildSafeStorefrontUrl(
   rule: StorefrontRule,
   rawUrl: string,
@@ -196,47 +226,60 @@ function buildSafeStorefrontUrl(
 ): string {
   const targetRegion = (regionCode || 'US').toUpperCase();
   const edRegion = (editionCountryCode || '').toUpperCase();
-  const searchTerm = encodeURIComponent((isbnOrAsin || title || '').trim());
+  const safeRawUrl = isImageUrl(rawUrl) ? '' : rawUrl;
+  const isbnQuery = isValidIsbn(isbnOrAsin)
+    ? isbnOrAsin!.replace(/[\s-]+/g, '').toUpperCase()
+    : '';
+  const asinOrIsbnQuery =
+    isbnQuery || (isValidAsin(isbnOrAsin) ? isbnOrAsin!.trim().toUpperCase() : '');
+  const titleQuery = title.trim();
+  const searchTerm = encodeURIComponent(isbnQuery || titleQuery);
+  const amazonSearchTerm = encodeURIComponent(asinOrIsbnQuery || titleQuery);
 
   if (rule.platformId === 'audible') {
     const domain = getDomainForRegion(rule, targetRegion) || 'audible.com';
     // Only deep-link /pd/<asin> if edition country explicitly matches target region AND URL uses that domain
-    if (edRegion && edRegion === targetRegion && rawUrl.toLowerCase().includes(domain)) {
-      return rawUrl;
+    if (safeRawUrl && edRegion && edRegion === targetRegion && safeRawUrl.toLowerCase().includes(domain)) {
+      return safeRawUrl;
     }
-    return `https://www.${domain}/search?keywords=${encodeURIComponent(title.trim())}`;
+    return `https://www.${domain}/search?keywords=${encodeURIComponent(titleQuery)}`;
   }
 
   if (rule.platformId === 'amazon' || rule.platformId === 'kindle') {
     const domain = getDomainForRegion(rule, targetRegion) || 'amazon.com';
-    if (edRegion && edRegion === targetRegion && rawUrl.toLowerCase().includes(domain)) {
-      return rawUrl;
+    if (safeRawUrl && edRegion && edRegion === targetRegion && safeRawUrl.toLowerCase().includes(domain)) {
+      return safeRawUrl;
     }
     if (rule.platformId === 'kindle') {
-      return `https://www.${domain}/s?k=${searchTerm}&i=digital-text`;
+      return `https://www.${domain}/s?k=${amazonSearchTerm}&i=digital-text`;
     }
-    return `https://www.${domain}/s?k=${searchTerm}`;
+    return `https://www.${domain}/s?k=${amazonSearchTerm}`;
   }
 
   if (rule.platformId === 'google_play') {
-    if (rawUrl && rawUrl.includes('play.google.com')) return rawUrl;
+    if (safeRawUrl && safeRawUrl.includes('play.google.com/store/books/details')) {
+      return safeRawUrl;
+    }
     return `https://play.google.com/store/search?q=${searchTerm}&c=books`;
   }
 
   if (rule.platformId === 'kobo') {
-    if (rawUrl && !rawUrl.includes('kobo.com/null')) return rawUrl;
+    if (safeRawUrl && safeRawUrl.includes('kobo.com') && !safeRawUrl.includes('kobo.com/null')) {
+      return safeRawUrl;
+    }
     return `https://www.kobo.com/search?query=${searchTerm}`;
   }
 
   if (rule.platformId === 'bookshop') {
-    return rawUrl || `https://bookshop.org/search?keywords=${searchTerm}`;
+    return safeRawUrl || `https://bookshop.org/search?keywords=${searchTerm}`;
   }
 
   if (rule.platformId === 'abebooks') {
-    return rawUrl || `https://www.abebooks.com/servlet/SearchResults?kn=${searchTerm}`;
+    const domain = getDomainForRegion(rule, targetRegion) || 'abebooks.com';
+    return `https://www.${domain}/servlet/SearchResults?kn=${searchTerm}`;
   }
 
-  return rawUrl;
+  return safeRawUrl || rawUrl;
 }
 
 export function buildCleanStorefrontLinks(params: {
@@ -289,13 +332,24 @@ export function buildCleanStorefrontLinks(params: {
       // while region-adaptable stores (Amazon, Audible, Kindle) localize directly to activeRegion.
     }
 
+    const cleanExternal =
+      mapping.externalId &&
+      !isImageUrl(mapping.externalId) &&
+      (isValidIsbn(mapping.externalId) ||
+        ((rule.platformId === 'audible' ||
+          rule.platformId === 'amazon' ||
+          rule.platformId === 'kindle') &&
+          isValidAsin(mapping.externalId)))
+        ? mapping.externalId
+        : undefined;
+
     const safeUrl = buildSafeStorefrontUrl(
       rule,
       mapping.url,
       title,
       targetRegion,
       mappingCountry || defaultEditionCountry,
-      mapping.externalId || isbnOrAsin
+      cleanExternal || (isValidIsbn(isbnOrAsin) ? isbnOrAsin : undefined)
     );
 
     const countryTag = worldwide ? mappingCountry || undefined : undefined;
