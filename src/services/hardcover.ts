@@ -76,8 +76,12 @@ export interface HardcoverIsbnBookResult extends HardcoverBookSummary {
 export interface HardcoverEditionInfo {
   id: number;
   title?: string;
+  subtitle?: string;
   editionFormat?: string;
   readingFormat?: string;
+  editionInformation?: string;
+  language?: string | null;
+  usersCount?: number | null;
   pages: number | null;
   audioSeconds: number | null;
   narrators: string[];
@@ -856,7 +860,10 @@ const BOOK_DETAIL_QUERY = `
       editions(order_by: { users_count: desc }, limit: 25) {
         id
         title
+        subtitle
         edition_format
+        edition_information
+        users_count
         pages
         audio_seconds
         isbn_13
@@ -868,6 +875,9 @@ const BOOK_DETAIL_QUERY = `
         }
         reading_format {
           format
+        }
+        language {
+          language
         }
         publisher {
           id
@@ -943,7 +953,10 @@ const BOOK_DETAIL_FALLBACK_QUERY = `
       editions(order_by: { users_count: desc }, limit: 25) {
         id
         title
+        subtitle
         edition_format
+        edition_information
+        users_count
         pages
         audio_seconds
         isbn_13
@@ -955,6 +968,9 @@ const BOOK_DETAIL_FALLBACK_QUERY = `
         }
         reading_format {
           format
+        }
+        language {
+          language
         }
         publisher {
           id
@@ -1513,7 +1529,10 @@ export const HardcoverService = {
     interface RawEdition {
       id: number;
       title?: string;
+      subtitle?: string | null;
       edition_format?: string;
+      edition_information?: string | null;
+      users_count?: number | null;
       pages?: number | null;
       audio_seconds?: number | null;
       isbn_13?: string | null;
@@ -1522,6 +1541,7 @@ export const HardcoverService = {
       release_date?: string | null;
       image?: { url?: string | null } | null;
       reading_format?: { format?: string | null } | null;
+      language?: { language?: string | null } | null;
       publisher?: { id: number; name?: string | null; slug?: string | null } | null;
       country?: { id?: number; name?: string | null; code2?: string | null } | null;
       book_mappings?: RawBookMapping[];
@@ -1689,8 +1709,12 @@ export const HardcoverService = {
       return {
         id: ed.id,
         title: ed.title,
+        subtitle: ed.subtitle || undefined,
         editionFormat: ed.edition_format,
         readingFormat: ed.reading_format?.format || undefined,
+        editionInformation: ed.edition_information?.trim() || undefined,
+        language: ed.language?.language?.trim() || null,
+        usersCount: typeof ed.users_count === 'number' ? ed.users_count : null,
         pages: typeof ed.pages === 'number' && ed.pages > 0 ? ed.pages : null,
         audioSeconds:
           typeof ed.audio_seconds === 'number' && ed.audio_seconds > 0 ? ed.audio_seconds : null,

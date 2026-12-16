@@ -204,87 +204,63 @@ function isImageUrl(url?: string): boolean {
   );
 }
 
-function isValidIsbn(value?: string): boolean {
-  if (!value) return false;
-  const cleaned = value.replace(/[\s-]+/g, '').toUpperCase();
-  return /^(97[89]\d{10}|\d{9}[\dX])$/.test(cleaned);
-}
-
-function isValidAsin(value?: string): boolean {
-  if (!value) return false;
-  const cleaned = value.trim().toUpperCase();
-  return /^[A-Z0-9]{10}$/.test(cleaned);
-}
-
 function buildSafeStorefrontUrl(
   rule: StorefrontRule,
   rawUrl: string,
   title: string,
   regionCode?: string | null,
-  editionCountryCode?: string | null,
-  isbnOrAsin?: string
+  primaryAuthor?: string
 ): string {
   const targetRegion = (regionCode || 'US').toUpperCase();
-  const edRegion = (editionCountryCode || '').toUpperCase();
   const safeRawUrl = isImageUrl(rawUrl) ? '' : rawUrl;
-  const isbnQuery = isValidIsbn(isbnOrAsin)
-    ? isbnOrAsin!.replace(/[\s-]+/g, '').toUpperCase()
-    : '';
-  const asinOrIsbnQuery =
-    isbnQuery || (isValidAsin(isbnOrAsin) ? isbnOrAsin!.trim().toUpperCase() : '');
-  const titleQuery = title.trim();
-  const searchTerm = encodeURIComponent(isbnQuery || titleQuery);
-  const amazonSearchTerm = encodeURIComponent(asinOrIsbnQuery || titleQuery);
+  const searchQuery = [title.trim(), primaryAuthor?.trim()].filter(Boolean).join(' ').trim();
+  const encodedQuery = encodeURIComponent(searchQuery || title.trim());
 
   if (rule.platformId === 'audible') {
     const domain = getDomainForRegion(rule, targetRegion) || 'audible.com';
-    // Only deep-link /pd/<asin> if edition country explicitly matches target region AND URL uses that domain
-    if (safeRawUrl && edRegion && edRegion === targetRegion && safeRawUrl.toLowerCase().includes(domain)) {
-      return safeRawUrl;
-    }
-    return `https://www.${domain}/search?keywords=${encodeURIComponent(titleQuery)}`;
+    return `https://www.${domain}/search?keywords=${encodedQuery}`;
   }
 
   if (rule.platformId === 'amazon' || rule.platformId === 'kindle') {
     const domain = getDomainForRegion(rule, targetRegion) || 'amazon.com';
-    if (safeRawUrl && edRegion && edRegion === targetRegion && safeRawUrl.toLowerCase().includes(domain)) {
-      return safeRawUrl;
-    }
     if (rule.platformId === 'kindle') {
-      return `https://www.${domain}/s?k=${amazonSearchTerm}&i=digital-text`;
+      return `https://www.${domain}/s?k=${encodedQuery}&i=digital-text`;
     }
-    return `https://www.${domain}/s?k=${amazonSearchTerm}`;
+    return `https://www.${domain}/s?k=${encodedQuery}`;
   }
 
   if (rule.platformId === 'google_play') {
-    if (safeRawUrl && safeRawUrl.includes('play.google.com/store/books/details')) {
-      return safeRawUrl;
-    }
-    return `https://play.google.com/store/search?q=${searchTerm}&c=books`;
+    return `https://play.google.com/store/search?q=${encodedQuery}&c=books`;
   }
 
   if (rule.platformId === 'kobo') {
-    if (safeRawUrl && safeRawUrl.includes('kobo.com') && !safeRawUrl.includes('kobo.com/null')) {
-      return safeRawUrl;
-    }
-    return `https://www.kobo.com/search?query=${searchTerm}`;
+    return `https://www.kobo.com/search?query=${encodedQuery}`;
   }
 
   if (rule.platformId === 'bookshop') {
-    return safeRawUrl || `https://bookshop.org/search?keywords=${searchTerm}`;
+    return `https://bookshop.org/search?keywords=${encodedQuery}`;
   }
 
   if (rule.platformId === 'abebooks') {
     const domain = getDomainForRegion(rule, targetRegion) || 'abebooks.com';
-    return `https://www.${domain}/servlet/SearchResults?kn=${searchTerm}`;
+    return `https://www.${domain}/servlet/SearchResults?kn=${encodedQuery}`;
   }
 
+  if (rule.platformId === 'apple_books') {
+    if (safeRawUrl && safeRawUrl.toLowerCase().includes('books.apple.com')) {
+      return safeRawUrl;
+    }
+    return `https://books.apple.com/search?term=${encodedQuery}`;
+  }
+
+  // Manga official reader/publisher platforms keep their direct series URLs
   return safeRawUrl || rawUrl;
 }
 
 export function buildCleanStorefrontLinks(params: {
   rawMappings: RawPlatformMappingInput[];
   title: string;
+  primaryAuthor?: string;
   mediaType: MediaType;
   isbnOrAsin?: string;
   activeRegion: string;
@@ -296,8 +272,8 @@ export function buildCleanStorefrontLinks(params: {
   const {
     rawMappings,
     title,
+    primaryAuthor,
     mediaType,
-    isbnOrAsin,
     activeRegion,
     worldwide,
     displayStrategy,
@@ -332,24 +308,12 @@ export function buildCleanStorefrontLinks(params: {
       // while region-adaptable stores (Amazon, Audible, Kindle) localize directly to activeRegion.
     }
 
-    const cleanExternal =
-      mapping.externalId &&
-      !isImageUrl(mapping.externalId) &&
-      (isValidIsbn(mapping.externalId) ||
-        ((rule.platformId === 'audible' ||
-          rule.platformId === 'amazon' ||
-          rule.platformId === 'kindle') &&
-          isValidAsin(mapping.externalId)))
-        ? mapping.externalId
-        : undefined;
-
     const safeUrl = buildSafeStorefrontUrl(
       rule,
       mapping.url,
       title,
       targetRegion,
-      mappingCountry || defaultEditionCountry,
-      cleanExternal || (isValidIsbn(isbnOrAsin) ? isbnOrAsin : undefined)
+      primaryAuthor
     );
 
     const countryTag = worldwide ? mappingCountry || undefined : undefined;

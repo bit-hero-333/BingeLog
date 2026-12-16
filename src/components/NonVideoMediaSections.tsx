@@ -29,6 +29,7 @@ interface BookProgressSectionProps {
   editions: HardcoverEditionInfo[];
   selectedEditionId: number | null;
   onSelectEdition: (ed: HardcoverEditionInfo) => void;
+  onInspectEdition?: (ed: HardcoverEditionInfo) => void;
   onChangePagesRead: (pages: number) => void;
   onMarkFinished: () => void;
 }
@@ -39,6 +40,7 @@ export function BookProgressSection({
   editions,
   selectedEditionId,
   onSelectEdition,
+  onInspectEdition,
   onChangePagesRead,
   onMarkFinished,
 }: BookProgressSectionProps) {
@@ -182,6 +184,23 @@ export function BookProgressSection({
                       ]}>
                       {label}
                     </Text>
+                    {onInspectEdition ? (
+                      <Pressable
+                        hitSlop={6}
+                        style={styles.editionInfoIconBtn}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          triggerHaptic('selection');
+                          onInspectEdition(ed);
+                        }}
+                        accessibilityLabel="Inspect edition details">
+                        <Ionicons
+                          name="information-circle-outline"
+                          size={16}
+                          color={colors.primary}
+                        />
+                      </Pressable>
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -203,6 +222,7 @@ interface AudiobookProgressSectionProps {
   editions: HardcoverEditionInfo[];
   selectedEditionId: number | null;
   onSelectEdition: (ed: HardcoverEditionInfo) => void;
+  onInspectEdition?: (ed: HardcoverEditionInfo) => void;
   onChangeSeconds: (seconds: number) => void;
   onOpenTimePicker: () => void;
   onMarkFinished: () => void;
@@ -214,6 +234,7 @@ export function AudiobookProgressSection({
   editions,
   selectedEditionId,
   onSelectEdition,
+  onInspectEdition,
   onChangeSeconds,
   onOpenTimePicker,
   onMarkFinished,
@@ -325,6 +346,23 @@ export function AudiobookProgressSection({
                       ]}>
                       {label}
                     </Text>
+                    {onInspectEdition ? (
+                      <Pressable
+                        hitSlop={6}
+                        style={styles.editionInfoIconBtn}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          triggerHaptic('selection');
+                          onInspectEdition(ed);
+                        }}
+                        accessibilityLabel="Inspect edition details">
+                        <Ionicons
+                          name="information-circle-outline"
+                          size={16}
+                          color={colors.primary}
+                        />
+                      </Pressable>
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -830,10 +868,17 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   editionChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 12,
+    paddingRight: 10,
+    paddingVertical: 7,
     borderRadius: 8,
     borderWidth: 1,
+  },
+  editionInfoIconBtn: {
+    padding: 1,
   },
   editionChipTitle: {
     fontWeight: '600',

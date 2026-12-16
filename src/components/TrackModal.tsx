@@ -97,6 +97,7 @@ import { SeasonDetailModal } from '@/components/SeasonDetailModal';
 import { ReleaseReminderModal } from '@/components/ReleaseReminderModal';
 import { RichDescriptionText } from '@/components/RichDescriptionText';
 import { ComicIssueDetailModal } from '@/components/ComicIssueDetailModal';
+import { EditionDetailModal } from '@/components/EditionDetailModal';
 import {
   BookProgressSection,
   AudiobookProgressSection,
@@ -367,6 +368,7 @@ function TrackModalFormContent({
   const [comicHasMoreIssues, setComicHasMoreIssues] = useState(false);
   const [isLoadingMoreIssues, setIsLoadingMoreIssues] = useState(false);
   const [selectedComicIssue, setSelectedComicIssue] = useState<MetronBaseIssue | null>(null);
+  const [inspectedEdition, setInspectedEdition] = useState<HardcoverEditionInfo | null>(null);
   const [publisher, setPublisher] = useState<string | undefined>(
     existingRecord?.publisher ?? discoverItem?.publisher
   );
@@ -1885,7 +1887,11 @@ function TrackModalFormContent({
       // Book, Audiobook, Comic & Manga metadata
       authors: authors.length > 0 ? authors : existingRecord?.authors ?? discoverItem?.authors,
       narrators:
-        narrators.length > 0 ? narrators : existingRecord?.narrators ?? discoverItem?.narrators,
+        mediaType === 'audiobook'
+          ? narrators.length > 0
+            ? narrators
+            : existingRecord?.narrators ?? discoverItem?.narrators
+          : undefined,
       pagesRead: mediaType === 'book' ? pagesRead : undefined,
       totalPages:
         mediaType === 'book'
@@ -3437,6 +3443,7 @@ function TrackModalFormContent({
     const storefrontLinks = buildCleanStorefrontLinks({
       rawMappings,
       title,
+      primaryAuthor: authors[0],
       mediaType,
       isbnOrAsin: isbn,
       activeRegion: activeStreamRegion,
@@ -3728,7 +3735,12 @@ function TrackModalFormContent({
         });
       });
     } else if (mediaType === 'book' || mediaType === 'audiobook') {
-      const contribs = [...(bookDetail?.contributors || [])];
+      const contribs = [...(bookDetail?.contributors || [])].filter((c) => {
+        if (mediaType === 'book') {
+          return !c.role.toLowerCase().includes('narrator');
+        }
+        return true;
+      });
       if (mediaType === 'audiobook') {
         contribs.sort((a, b) => {
           const aNar = a.role.toLowerCase().includes('narrator') ? 0 : 1;
@@ -3841,9 +3853,12 @@ function TrackModalFormContent({
       const r = c.role.toLowerCase();
       return r.includes('author') || r.includes('writer') || r === '';
     });
-    const bookNarratorChips = (bookDetail?.contributors || []).filter((c) =>
-      c.role.toLowerCase().includes('narrator')
-    );
+    const bookNarratorChips =
+      mediaType === 'audiobook'
+        ? (bookDetail?.contributors || []).filter((c) =>
+            c.role.toLowerCase().includes('narrator')
+          )
+        : [];
     const mangaOrigPublishers = (mangaDetail?.publishers || []).filter((p) => p.type === 'Original');
     const mangaEngPublishers = (mangaDetail?.publishers || []).filter((p) => p.type !== 'Original');
     const comicUniqueCredits = (() => {
@@ -3872,8 +3887,7 @@ function TrackModalFormContent({
       ? Boolean(
           bookAuthorChips.length ||
             authors.length ||
-            bookNarratorChips.length ||
-            narrators.length ||
+            (mediaType === 'audiobook' && (bookNarratorChips.length > 0 || narrators.length > 0)) ||
             bookDetail?.publishers?.length ||
             publisher ||
             seriesName ||
@@ -4350,7 +4364,7 @@ function TrackModalFormContent({
                 </View>
               ) : null}
 
-              {(mediaType === 'book' || mediaType === 'audiobook') && (bookNarratorChips.length > 0 || narrators.length > 0) ? (
+              {mediaType === 'audiobook' && (bookNarratorChips.length > 0 || narrators.length > 0) ? (
                 <View style={styles.metaInfoRow}>
                   <Text style={[styles.metaInfoLabel, { color: colors.textSecondary }]}>Narrators:</Text>
                   <View style={styles.metaEntityPillsRow}>
@@ -6105,6 +6119,7 @@ function TrackModalFormContent({
                   editions={bookDetail?.editions || []}
                   selectedEditionId={editionId}
                   onSelectEdition={handleSelectBookEdition}
+                  onInspectEdition={(ed) => setInspectedEdition(ed)}
                   onChangePagesRead={handleBookPagesChange}
                   onMarkFinished={() => {
                     if (totalPages) handleBookPagesChange(totalPages);
@@ -6118,6 +6133,7 @@ function TrackModalFormContent({
                   editions={bookDetail?.audiobookEditions || []}
                   selectedEditionId={editionId}
                   onSelectEdition={handleSelectAudiobookEdition}
+                  onInspectEdition={(ed) => setInspectedEdition(ed)}
                   onChangeSeconds={handleAudiobookSecondsChange}
                   onOpenTimePicker={() => setShowAudioTimePicker(true)}
                   onMarkFinished={() => {
@@ -6187,6 +6203,7 @@ function TrackModalFormContent({
                 editions={bookDetail?.editions || []}
                 selectedEditionId={editionId}
                 onSelectEdition={handleSelectBookEdition}
+                onInspectEdition={(ed) => setInspectedEdition(ed)}
                 onChangePagesRead={handleBookPagesChange}
                 onMarkFinished={() => {
                   if (totalPages) handleBookPagesChange(totalPages);
@@ -6200,6 +6217,7 @@ function TrackModalFormContent({
                 editions={bookDetail?.audiobookEditions || []}
                 selectedEditionId={editionId}
                 onSelectEdition={handleSelectAudiobookEdition}
+                onInspectEdition={(ed) => setInspectedEdition(ed)}
                 onChangeSeconds={handleAudiobookSecondsChange}
                 onOpenTimePicker={() => setShowAudioTimePicker(true)}
                 onMarkFinished={() => {
@@ -6579,6 +6597,28 @@ function TrackModalFormContent({
           handleAudiobookSecondsChange(totalSec);
           setShowAudioTimePicker(false);
         }}
+      />
+
+      {/* Hardcover Edition Detail Modal */}
+      <EditionDetailModal
+        visible={inspectedEdition !== null}
+        edition={inspectedEdition}
+        mode={mediaType === 'audiobook' ? 'audiobook' : 'book'}
+        bookTitle={title}
+        isSelected={inspectedEdition !== null && editionId === inspectedEdition.id}
+        onSelectEdition={(ed) => {
+          if (mediaType === 'audiobook') {
+            handleSelectAudiobookEdition(ed);
+          } else {
+            handleSelectBookEdition(ed);
+          }
+          setInspectedEdition(null);
+        }}
+        onSelectEntity={(entity) => {
+          setInspectedEdition(null);
+          setSelectedEntity(entity);
+        }}
+        onClose={() => setInspectedEdition(null)}
       />
 
       {/* Metron Comic Issue Detail Modal */}
