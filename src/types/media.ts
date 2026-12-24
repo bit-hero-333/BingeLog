@@ -550,12 +550,18 @@ export interface GenreFullDetails {
 }
 
 export interface DiscoverFilter {
-  provider?: MediaProviderId;
+  provider?: MediaProviderId | 'all';
   mediaType?: MediaType;
   type: EntityType;
   id: number | string;
   name: string;
   code?: string;
+  providerIds?: {
+    tmdb?: number;
+    hardcover?: number;
+    metron?: number;
+    mangaupdates?: number;
+  };
 }
 
 export type DiscoverReleaseWindow =

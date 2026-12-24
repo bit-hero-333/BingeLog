@@ -25,7 +25,8 @@ import { getModalPaddingScale, getRatingScale } from '@/utils/sizing';
 import {
   formatDateDisplay,
   formatDateInput,
-  formatTimeWithSeconds,
+  formatTimestampTime,
+  hasSecondsPrecision,
   getTodayFormatted,
   updateIsoDate,
   updateIsoTime,
@@ -429,7 +430,7 @@ function EpisodeDetailContent({
                     setShowTimePicker(true);
                   }}>
                   <Text style={[styles.timestampChipText, { color: colors.text }]}>
-                    {formatTimeWithSeconds(completedAt, timeFormat)}
+                    {formatTimestampTime(completedAt, timeFormat)}
                   </Text>
                 </Pressable>
 
@@ -677,10 +678,15 @@ function EpisodeDetailContent({
         visible={showTimePicker}
         initialHour={completedAt ? new Date(completedAt).getHours() : new Date().getHours()}
         initialMinute={completedAt ? new Date(completedAt).getMinutes() : new Date().getMinutes()}
-        initialSecond={completedAt ? new Date(completedAt).getSeconds() : 0}
+        initialSecond={
+          completedAt && hasSecondsPrecision(completedAt)
+            ? new Date(completedAt).getSeconds()
+            : null
+        }
+        allowOmitSeconds={true}
         timeFormat={timeFormat}
         onClose={() => setShowTimePicker(false)}
-        onConfirm={(hour, minute, second = 0) => {
+        onConfirm={(hour, minute, second = null) => {
           const nextIso = updateIsoTime(completedAt, hour, minute, second);
           onUpdateCompletedAt?.(nextIso);
           setShowTimePicker(false);

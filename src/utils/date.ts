@@ -406,7 +406,36 @@ export function formatTimeWithSeconds(
 }
 
 /**
+ * Returns true when an ISO timestamp string includes seconds precision.
+ * Timestamps saved without seconds use the form YYYY-MM-DDTHH:mmZ (or offset without :SS).
+ */
+export function hasSecondsPrecision(isoString?: string | null): boolean {
+  if (!isoString) return false;
+  const trimmed = isoString.trim();
+  if (/T\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(trimmed)) return false;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return false;
+  return true;
+}
+
+/**
+ * Formats a Date or ISO timestamp respecting whether seconds were explicitly recorded.
+ */
+export function formatTimestampTime(
+  dateInput?: Date | string | null,
+  format: TimeFormatOption = DEFAULT_TIME_FORMAT
+): string {
+  if (!dateInput) return '';
+  if (typeof dateInput === 'string' && !hasSecondsPrecision(dateInput)) {
+    const d = new Date(dateInput);
+    if (isNaN(d.getTime())) return '';
+    return formatTime(d.getHours(), d.getMinutes(), format);
+  }
+  return formatTimeWithSeconds(dateInput, format);
+}
+
+/**
  * Combines a formatted date string with a time string (12h or 24h) into a standard ISO string.
+ * When a time string omits seconds, the resulting ISO string omits :SS (YYYY-MM-DDTHH:mmZ).
  */
 export function combineDateAndTimeToIso(
   dateStr?: string | null,
@@ -417,6 +446,7 @@ export function combineDateAndTimeToIso(
   const baseIso = parseFormattedDateToIso(dateStr, dateFormat);
   if (!baseIso) return null;
   const d = new Date(baseIso);
+  let omitSeconds = false;
   if (timeStr && timeStr.trim()) {
     const trimmed = timeStr.trim();
     const match12 = trimmed.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/i);
@@ -425,6 +455,7 @@ export function combineDateAndTimeToIso(
       let h = parseInt(match12[1], 10);
       const m = parseInt(match12[2], 10);
       const s = match12[3] ? parseInt(match12[3], 10) : 0;
+      omitSeconds = !match12[3];
       const period = match12[4].toUpperCase();
       if (period === 'PM' && h < 12) h += 12;
       if (period === 'AM' && h === 12) h = 0;
@@ -433,14 +464,17 @@ export function combineDateAndTimeToIso(
       const h = parseInt(match24[1], 10);
       const m = parseInt(match24[2], 10);
       const s = match24[3] ? parseInt(match24[3], 10) : 0;
+      omitSeconds = !match24[3];
       d.setHours(h, m, s, 0);
     }
   }
-  return d.toISOString();
+  const iso = d.toISOString();
+  return omitSeconds ? iso.replace(/:\d{2}\.\d{3}Z$/, 'Z') : iso;
 }
 
 /**
- * Merges a newly chosen formatted date into an existing ISO string, preserving existing time components.
+ * Merges a newly chosen formatted date into an existing ISO string, preserving existing time components
+ * and seconds precision.
  */
 export function updateIsoDate(
   existingIso: string | null | undefined,
@@ -450,31 +484,39 @@ export function updateIsoDate(
   const parsedIso = parseFormattedDateToIso(newDateFormatted, dateFormat);
   if (!parsedIso) return new Date().toISOString();
   const newDate = new Date(parsedIso);
+  let omitSeconds = false;
   if (existingIso) {
     const oldDate = new Date(existingIso);
     if (!isNaN(oldDate.getTime())) {
+      omitSeconds = !hasSecondsPrecision(existingIso);
       newDate.setHours(
         oldDate.getHours(),
         oldDate.getMinutes(),
-        oldDate.getSeconds(),
-        oldDate.getMilliseconds()
+        omitSeconds ? 0 : oldDate.getSeconds(),
+        omitSeconds ? 0 : oldDate.getMilliseconds()
       );
     }
   }
-  return newDate.toISOString();
+  const iso = newDate.toISOString();
+  return omitSeconds ? iso.replace(/:\d{2}\.\d{3}Z$/, 'Z') : iso;
 }
 
 /**
  * Updates the hour and minute (and optional second) of an existing ISO string, preserving date components.
+ * Pass `second = null` to omit seconds from the stored ISO timestamp (YYYY-MM-DDTHH:mmZ).
  */
 export function updateIsoTime(
   existingIso: string | null | undefined,
   hour: number,
   minute: number,
-  second: number = 0
+  second: number | null = 0
 ): string {
   const base = existingIso ? new Date(existingIso) : new Date();
   const d = isNaN(base.getTime()) ? new Date() : base;
+  if (second === null) {
+    d.setHours(hour, minute, 0, 0);
+    return d.toISOString().replace(/:\d{2}\.\d{3}Z$/, 'Z');
+  }
   d.setHours(hour, minute, second, 0);
   return d.toISOString();
 }

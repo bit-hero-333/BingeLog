@@ -22,6 +22,7 @@ import { TMDBService } from '@/services/tmdb';
 import { HardcoverService } from '@/services/hardcover';
 import { MetronService, detectSeriesCategory } from '@/services/metron';
 import { MangaUpdatesService } from '@/services/mangaUpdates';
+import { fetchUnifiedPersonWorksForDiscover } from '@/services/unifiedPersonService';
 import {
   TMDBMediaItem,
   DiscoverMediaItem,
@@ -47,7 +48,43 @@ import { extractIsbnOrUpc } from '@/utils/storefronts';
 import { getMangaUpdatesMaturityParams, isMatureContentFiltered } from '@/utils/maturity';
 
 type DiscoverFeedTab = 'upcoming' | 'trending';
-type DiscoverCategory = 'all_video' | 'movie' | 'tv' | 'book' | 'audiobook' | 'comic' | 'manga';
+type DiscoverCategory = 'all' | 'movie' | 'tv' | 'book' | 'audiobook' | 'comic' | 'manga';
+
+function getTitleRelevanceRank(title: string, rawQuery: string): number {
+  const q = rawQuery.trim().toLowerCase();
+  const t = title.trim().toLowerCase();
+  if (!q) return 0;
+  if (t === q) return 0;
+  if (t.startsWith(q)) return 1;
+  if (t.includes(q)) return 2;
+  return 3;
+}
+
+function rankAndInterleaveBuckets<T extends TMDBMediaItem | DiscoverMediaItem>(
+  buckets: T[][],
+  query: string
+): T[] {
+  const getItemTitle = (item: T): string =>
+    ('title' in item && item.title) || ('name' in item && item.name) || '';
+
+  const rankedBuckets = buckets
+    .map((bucket) =>
+      bucket
+        .map((item, idx) => ({ item, rank: getTitleRelevanceRank(getItemTitle(item), query), idx }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+        .map((entry) => entry.item)
+    )
+    .filter((b) => b.length > 0);
+
+  const out: T[] = [];
+  const maxLen = rankedBuckets.reduce((m, b) => Math.max(m, b.length), 0);
+  for (let i = 0; i < maxLen; i += 1) {
+    for (const bucket of rankedBuckets) {
+      if (i < bucket.length) out.push(bucket[i]);
+    }
+  }
+  return out;
+}
 
 interface CategoryOption {
   id: DiscoverCategory;
@@ -84,32 +121,40 @@ export default function DiscoverScreen() {
   const textScale = getTextScale(sizingConfig?.textSize);
   const headerScale = getHeaderScale(sizingConfig?.headerSize);
 
+  const hasTmdb = Boolean(apiKey && apiKey.trim());
+  const hasHardcover = Boolean(hardcoverApiToken && hardcoverApiToken.trim());
+  const hasMetron = Boolean(metronApiToken && metronApiToken.trim());
+
   // Dynamically expose only configured/enabled provider categories
   const availableCategories = useMemo<CategoryOption[]>(() => {
+    const mediaTypeCount =
+      (hasTmdb ? 2 : 0) + (hasHardcover ? 2 : 0) + (hasMetron ? 1 : 0) + (mangaUpdatesEnabled ? 1 : 0);
     const list: CategoryOption[] = [];
-    if (apiKey && apiKey.trim()) {
+    if (mediaTypeCount > 1) {
+      list.push({ id: 'all', label: 'All', icon: 'sparkles-outline' });
+    }
+    if (hasTmdb) {
       list.push(
-        { id: 'all_video', label: 'All', icon: 'sparkles-outline' },
         { id: 'movie', label: 'Movies', icon: 'film-outline' },
         { id: 'tv', label: 'TV Shows', icon: 'tv-outline' }
       );
     }
-    if (hardcoverApiToken && hardcoverApiToken.trim()) {
+    if (hasHardcover) {
       list.push(
         { id: 'book', label: 'Books', icon: 'book-outline' },
         { id: 'audiobook', label: 'Audiobooks', icon: 'headset-outline' }
       );
     }
-    if (metronApiToken && metronApiToken.trim()) {
+    if (hasMetron) {
       list.push({ id: 'comic', label: 'Comics', icon: 'albums-outline' });
     }
     if (mangaUpdatesEnabled) {
       list.push({ id: 'manga', label: 'Manga', icon: 'library-outline' });
     }
     return list;
-  }, [apiKey, hardcoverApiToken, metronApiToken, mangaUpdatesEnabled]);
+  }, [hasTmdb, hasHardcover, hasMetron, mangaUpdatesEnabled]);
 
-  const [selectedCategory, setSelectedCategory] = useState<DiscoverCategory>('all_video');
+  const [selectedCategory, setSelectedCategory] = useState<DiscoverCategory>('all');
 
   // Active top feed tab: 'trending' now (default) vs 'upcoming' drops (video categories)
   const [feedTab, setFeedTab] = useState<DiscoverFeedTab>('trending');
@@ -121,25 +166,38 @@ export default function DiscoverScreen() {
   const [multiFilter, setMultiFilter] = useState<MultiDiscoverFilter>(DEFAULT_MULTI_DISCOVER_FILTER);
   const [filterModalVisible, setFilterModalVisible] = useState(false);
 
+  // Reset category to 'all' when a new unified cross-provider person filter is applied
+  const [prevDiscoverFilter, setPrevDiscoverFilter] = useState(activeDiscoverFilter);
+  if (activeDiscoverFilter !== prevDiscoverFilter) {
+    setPrevDiscoverFilter(activeDiscoverFilter);
+    if (activeDiscoverFilter?.provider === 'all') {
+      setSelectedCategory('all');
+    }
+  }
+
   const effectiveCategory = useMemo<DiscoverCategory | null>(() => {
     if (availableCategories.length === 0) return null;
     if (activeDiscoverFilter) {
       const filterProvider = activeDiscoverFilter.provider || 'tmdb';
-      if (filterProvider === 'hardcover' && hardcoverApiToken) {
+      if (filterProvider === 'all') {
+        const found = availableCategories.some((c) => c.id === selectedCategory);
+        return found ? selectedCategory : availableCategories[0].id;
+      }
+      if (filterProvider === 'hardcover' && hasHardcover) {
         return activeDiscoverFilter.mediaType === 'audiobook' ? 'audiobook' : 'book';
       }
-      if (filterProvider === 'metron' && metronApiToken) {
+      if (filterProvider === 'metron' && hasMetron) {
         return 'comic';
       }
       if (filterProvider === 'mangaupdates' && mangaUpdatesEnabled) {
         return 'manga';
       }
-      if (filterProvider === 'tmdb' && apiKey) {
+      if (filterProvider === 'tmdb' && hasTmdb) {
         return multiFilter.mediaType === 'movie'
           ? 'movie'
           : multiFilter.mediaType === 'tv'
           ? 'tv'
-          : 'all_video';
+          : 'all';
       }
     }
     const found = availableCategories.some((c) => c.id === selectedCategory);
@@ -147,18 +205,18 @@ export default function DiscoverScreen() {
   }, [
     availableCategories,
     activeDiscoverFilter,
-    apiKey,
-    hardcoverApiToken,
-    metronApiToken,
+    hasTmdb,
+    hasHardcover,
+    hasMetron,
     mangaUpdatesEnabled,
     multiFilter.mediaType,
     selectedCategory,
   ]);
 
   const isVideoCategory =
-    effectiveCategory === 'all_video' ||
     effectiveCategory === 'movie' ||
-    effectiveCategory === 'tv';
+    effectiveCategory === 'tv' ||
+    (effectiveCategory === 'all' && hasTmdb);
 
   // Results & Pagination
   const [items, setItems] = useState<(TMDBMediaItem | DiscoverMediaItem)[]>([]);
@@ -308,6 +366,309 @@ export default function DiscoverScreen() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
       const reqId = ++requestIdRef.current;
+
+      // Unified cross-provider person filter works across All and every individual medium tab
+      if (
+        activeDiscoverFilter?.provider === 'all' &&
+        activeDiscoverFilter.type === 'person' &&
+        !searchQuery.trim()
+      ) {
+        if (!isAppend) {
+          setIsLoading(true);
+          setErrorMessage(null);
+        }
+        try {
+          const rawWorks = await fetchUnifiedPersonWorksForDiscover({
+            name: activeDiscoverFilter.name,
+            providerIds: activeDiscoverFilter.providerIds,
+            targetCategory: effectiveCategory,
+            tmdbApiKey: apiKey || undefined,
+            hardcoverApiToken: hardcoverApiToken || undefined,
+            metronApiToken: metronApiToken || undefined,
+            mangaUpdatesEnabled,
+            signal: controller.signal,
+          });
+          if (reqId !== requestIdRef.current) return;
+          const safeWorks = rawWorks.filter(
+            (w) =>
+              !isMatureContentFiltered(
+                { title: w.title, genres: w.genres, mangaType: w.mangaType },
+                maturityFilterLevel
+              )
+          );
+          setItems(safeWorks);
+          setPage(1);
+          setTotalPages(1);
+        } catch (e: unknown) {
+          if (reqId !== requestIdRef.current) return;
+          const err = e as Error;
+          if (err?.name === 'AbortError' || err?.message === 'Aborted') return;
+          setErrorMessage(err.message || 'Failed to load works for this person.');
+        } finally {
+          if (reqId === requestIdRef.current) {
+            setIsLoading(false);
+            setIsRefreshing(false);
+            setIsFetchingNextPage(false);
+          }
+        }
+        return;
+      }
+
+      // Unified "All" category text / barcode search across all configured providers
+      if (effectiveCategory === 'all' && searchQuery.trim()) {
+        const cleanQuery = searchQuery.trim();
+        setIsLoading(true);
+        setErrorMessage(null);
+        try {
+          const parsedCode = extractIsbnOrUpc(cleanQuery);
+          const includeAdult = maturityFilterLevel === 'show_all';
+          const muMaturity = getMangaUpdatesMaturityParams(maturityFilterLevel);
+          const tasks: Promise<(TMDBMediaItem | DiscoverMediaItem)[]>[] = [];
+
+          if (parsedCode) {
+            if (hasHardcover && hardcoverApiToken && (parsedCode.kind === 'isbn13' || parsedCode.kind === 'isbn10')) {
+              tasks.push(
+                HardcoverService.searchByIsbn(parsedCode.code, hardcoverApiToken, controller.signal).then((books) =>
+                  books
+                    .filter(
+                      (b) =>
+                        !isMatureContentFiltered(
+                          { title: b.title, genres: b.genres, tags: b.tags },
+                          maturityFilterLevel
+                        )
+                    )
+                    .map((book): DiscoverMediaItem => {
+                      const isAudio = Boolean(
+                        book.isAudiobookEdition ||
+                          (book.hasAudiobook && (!book.pages || book.pages <= 0))
+                      );
+                      const authorsStr = book.authors.join(', ');
+                      const metricStr =
+                        isAudio && book.audioSeconds
+                          ? formatAudioDuration(book.audioSeconds)
+                          : book.pages
+                          ? `${book.pages} pgs`
+                          : '';
+                      return {
+                        id: book.id,
+                        mediaType: isAudio ? 'audiobook' : 'book',
+                        title: book.title,
+                        subtitle: [authorsStr, metricStr].filter(Boolean).join(' • ') || undefined,
+                        posterPath: book.coverUrl,
+                        releaseYear: book.releaseYear ? String(book.releaseYear) : undefined,
+                        voteAverage:
+                          typeof book.rating === 'number' && book.rating > 0
+                            ? Math.min(10, Number((book.rating * 2).toFixed(1)))
+                            : undefined,
+                        genres: book.genres,
+                        authors: book.authors,
+                        totalPages: book.pages,
+                        totalAudioSeconds: book.audioSeconds,
+                        editionId: book.matchedEditionId ?? null,
+                        editionFormat: book.matchedEditionFormat,
+                        isbn: book.matchedIsbn,
+                        seriesName: book.series?.seriesName,
+                        seriesPosition: book.series?.position ?? null,
+                        seriesBooksCount: book.series?.booksCount ?? null,
+                        externalUrl: book.slug ? `https://hardcover.app/books/${book.slug}` : undefined,
+                      };
+                    })
+                )
+              );
+            }
+            if (hasMetron && metronApiToken) {
+              tasks.push(
+                MetronService.searchByIsbnOrUpc(
+                  parsedCode.code,
+                  parsedCode.kind,
+                  metronApiToken,
+                  controller.signal
+                ).then((list) =>
+                  list
+                    .filter((s) => !isMatureContentFiltered({ title: s.series }, maturityFilterLevel))
+                    .map((series): DiscoverMediaItem => {
+                      const volPart = series.volume && series.volume > 1 ? `Vol. ${series.volume}` : null;
+                      return {
+                        id: series.id,
+                        mediaType: 'comic',
+                        title: series.series,
+                        subtitle:
+                          [series.publisher?.name, volPart, series.series_type?.name].filter(Boolean).join(' • ') ||
+                          undefined,
+                        posterPath: series.coverUrl || null,
+                        releaseYear: series.year_began ? String(series.year_began) : undefined,
+                        publisher: series.publisher?.name,
+                        totalIssues: series.issue_count ?? null,
+                        comicVolume: series.volume ?? null,
+                        comicCategory: detectSeriesCategory(series.series_type?.name),
+                        externalUrl: `https://metron.cloud/series/${series.id}/`,
+                      };
+                    })
+                )
+              );
+            }
+          } else {
+            if (hasTmdb && apiKey) {
+              tasks.push(
+                (activeFilterCount > 0
+                  ? TMDBService.searchWithFilters(
+                      cleanQuery,
+                      multiFilter,
+                      apiKey,
+                      selectedRegion,
+                      mySubscribedProviders,
+                      includeAdult
+                    )
+                  : TMDBService.searchMulti(cleanQuery, apiKey, 1, includeAdult)
+                ).then((list) =>
+                  list.filter(
+                    (item) =>
+                      !isMatureContentFiltered(
+                        {
+                          title: item.title || item.name,
+                          isAdult: (item as TMDBMediaItem & { adult?: boolean }).adult,
+                        },
+                        maturityFilterLevel
+                      )
+                  )
+                )
+              );
+            }
+            if (hasHardcover && hardcoverApiToken) {
+              tasks.push(
+                HardcoverService.searchBooks(cleanQuery, hardcoverApiToken, 1, 20, {
+                  excludeComics: true,
+                  signal: controller.signal,
+                }).then((res) =>
+                  res.items
+                    .filter(
+                      (b) =>
+                        !isMatureContentFiltered(
+                          { title: b.title, genres: b.genres, tags: b.tags },
+                          maturityFilterLevel
+                        )
+                    )
+                    .map((book): DiscoverMediaItem => {
+                      const isAudio = Boolean(book.hasAudiobook && (!book.pages || book.pages <= 0));
+                      const authorsStr = book.authors.join(', ');
+                      const seriesStr = book.series
+                        ? book.series.position
+                          ? `${book.series.seriesName} #${book.series.position}`
+                          : book.series.seriesName
+                        : '';
+                      return {
+                        id: book.id,
+                        mediaType: isAudio ? 'audiobook' : 'book',
+                        title: book.title,
+                        subtitle: [authorsStr, seriesStr].filter(Boolean).join(' • ') || undefined,
+                        posterPath: book.coverUrl,
+                        releaseYear: book.releaseYear ? String(book.releaseYear) : undefined,
+                        voteAverage:
+                          typeof book.rating === 'number' && book.rating > 0
+                            ? Math.min(10, Number((book.rating * 2).toFixed(1)))
+                            : undefined,
+                        genres: book.genres,
+                        authors: book.authors,
+                        totalPages: book.pages,
+                        totalAudioSeconds: book.audioSeconds,
+                        seriesName: book.series?.seriesName,
+                        seriesPosition: book.series?.position ?? null,
+                        seriesBooksCount: book.series?.booksCount ?? null,
+                        externalUrl: book.slug ? `https://hardcover.app/books/${book.slug}` : undefined,
+                      };
+                    })
+                )
+              );
+            }
+            if (hasMetron && metronApiToken) {
+              tasks.push(
+                Promise.all([
+                  MetronService.searchSeries(cleanQuery, metronApiToken, 1, controller.signal),
+                  MetronService.searchIssueCovers(cleanQuery, metronApiToken, controller.signal),
+                ]).then(([res, coverMap]) =>
+                  res.results
+                    .filter((s) => !isMatureContentFiltered({ title: s.series }, maturityFilterLevel))
+                    .map((series): DiscoverMediaItem => {
+                      const volPart = series.volume && series.volume > 1 ? `Vol. ${series.volume}` : null;
+                      return {
+                        id: series.id,
+                        mediaType: 'comic',
+                        title: series.series,
+                        subtitle:
+                          [series.publisher?.name, volPart, series.series_type?.name].filter(Boolean).join(' • ') ||
+                          undefined,
+                        posterPath: coverMap[series.id] || null,
+                        releaseYear: series.year_began ? String(series.year_began) : undefined,
+                        publisher: series.publisher?.name,
+                        totalIssues: series.issue_count ?? null,
+                        comicVolume: series.volume ?? null,
+                        comicCategory: detectSeriesCategory(series.series_type?.name),
+                        externalUrl: `https://metron.cloud/series/${series.id}/`,
+                      };
+                    })
+                )
+              );
+            }
+            if (mangaUpdatesEnabled) {
+              tasks.push(
+                MangaUpdatesService.searchSeries(cleanQuery, {
+                  page: 1,
+                  perPage: 20,
+                  excludeNovels: true,
+                  excludeGenres: muMaturity.excludeGenres,
+                  filterTypes: muMaturity.filterTypes,
+                  signal: controller.signal,
+                }).then((res) =>
+                  res.items
+                    .filter(
+                      (m) =>
+                        !isMatureContentFiltered(
+                          { title: m.title, genres: m.genres, mangaType: m.type },
+                          maturityFilterLevel
+                        )
+                    )
+                    .map((m): DiscoverMediaItem => ({
+                      id: m.id,
+                      mediaType: 'manga',
+                      title: m.title,
+                      subtitle: [m.type, m.genres.slice(0, 2).join(', ')].filter(Boolean).join(' • ') || undefined,
+                      posterPath: m.coverUrl,
+                      releaseYear: m.year || undefined,
+                      voteAverage: m.bayesianRating ?? undefined,
+                      overview: m.description,
+                      genres: m.genres,
+                      totalChapters: m.latestChapter,
+                      mangaType: m.type,
+                      externalUrl: m.url,
+                    }))
+                )
+              );
+            }
+          }
+
+          const settled = await Promise.allSettled(tasks);
+          if (reqId !== requestIdRef.current) return;
+          const buckets = settled
+            .filter((r): r is PromiseFulfilledResult<(TMDBMediaItem | DiscoverMediaItem)[]> => r.status === 'fulfilled')
+            .map((r) => r.value);
+          const merged = rankAndInterleaveBuckets(buckets, cleanQuery);
+          setItems(merged);
+          setPage(1);
+          setTotalPages(1);
+        } catch (e: unknown) {
+          if (reqId !== requestIdRef.current) return;
+          const err = e as Error;
+          if (err?.name === 'AbortError' || err?.message === 'Aborted') return;
+          setErrorMessage(err.message || 'Failed to search across sources.');
+        } finally {
+          if (reqId === requestIdRef.current) {
+            setIsLoading(false);
+            setIsRefreshing(false);
+            setIsFetchingNextPage(false);
+          }
+        }
+        return;
+      }
 
       // Non-video providers: run either active entity filter or search query
       if (!isVideoCategory) {
@@ -1125,6 +1486,9 @@ export default function DiscoverScreen() {
       hardcoverApiToken,
       metronApiToken,
       mangaUpdatesEnabled,
+      hasTmdb,
+      hasHardcover,
+      hasMetron,
       activeDiscoverFilter,
       activeFilterCount,
       selectedRegion,
@@ -1199,8 +1563,12 @@ export default function DiscoverScreen() {
   const handleCategoryChange = (cat: DiscoverCategory) => {
     triggerHaptic('selection');
     setSelectedCategory(cat);
-    if (cat === 'all_video' || cat === 'movie' || cat === 'tv') {
-      const tmdbFormat: 'all' | TmdbMediaType = cat === 'all_video' ? 'all' : cat;
+    if (activeDiscoverFilter?.provider === 'all') {
+      // Keep unified cross-provider person filter so tabs narrow their works
+      return;
+    }
+    if (cat === 'all' || cat === 'movie' || cat === 'tv') {
+      const tmdbFormat: 'all' | TmdbMediaType = cat === 'all' ? 'all' : cat;
       setMultiFilter((prev) => ({ ...prev, mediaType: tmdbFormat }));
       if (activeDiscoverFilter && (activeDiscoverFilter.provider || 'tmdb') !== 'tmdb') {
         setActiveDiscoverFilter(null);
@@ -1340,6 +1708,8 @@ export default function DiscoverScreen() {
 
   const searchPlaceholder = useMemo(() => {
     switch (effectiveCategory) {
+      case 'all':
+        return 'Search across all sources...';
       case 'book':
         return 'Search books, authors, or ISBN...';
       case 'audiobook':
@@ -1355,6 +1725,12 @@ export default function DiscoverScreen() {
 
   const emptyNonVideoPrompt = useMemo(() => {
     switch (effectiveCategory) {
+      case 'all':
+        return {
+          icon: 'sparkles-outline' as keyof typeof Ionicons.glyphMap,
+          title: 'Search All Sources',
+          sub: 'Type a title, creator, or ISBN above to search across your configured sources.',
+        };
       case 'book':
         return {
           icon: MEDIA_TYPE_META.book.iconName,
@@ -1446,7 +1822,8 @@ export default function DiscoverScreen() {
             )}
             {(effectiveCategory === 'book' ||
               effectiveCategory === 'audiobook' ||
-              effectiveCategory === 'comic') && (
+              effectiveCategory === 'comic' ||
+              (effectiveCategory === 'all' && (hasHardcover || hasMetron))) && (
               <Pressable
                 onPress={() => {
                   triggerHaptic('selection');
@@ -1903,7 +2280,8 @@ export default function DiscoverScreen() {
 
         {/* Entity Filter Banner from external sheets (All Providers) */}
         {activeDiscoverFilter &&
-          ((isVideoCategory && (activeDiscoverFilter.provider || 'tmdb') === 'tmdb') ||
+          (activeDiscoverFilter.provider === 'all' ||
+            (isVideoCategory && (activeDiscoverFilter.provider || 'tmdb') === 'tmdb') ||
             (!isVideoCategory && (activeDiscoverFilter.provider || 'tmdb') !== 'tmdb')) && (
           <View style={styles.activeFilterBanner}>
             <View style={styles.activeFilterBadge}>

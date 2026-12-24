@@ -993,6 +993,16 @@ const BOOK_DETAIL_FALLBACK_QUERY = `
   }
 `;
 
+const AUTHOR_SEARCH_QUERY = `
+  query FindAuthorByName($name: String!) {
+    authors(where: { name: { _ilike: $name } }, limit: 8) {
+      id
+      name
+      slug
+    }
+  }
+`;
+
 const AUTHOR_DETAIL_QUERY = `
   query GetAuthorDetails($id: Int!) {
     authors(where: { id: { _eq: $id } }, limit: 1) {
@@ -1782,6 +1792,40 @@ export const HardcoverService = {
       editions,
       audiobookEditions,
     };
+  },
+
+  /**
+   * Search Hardcover authors by exact/case-insensitive name for cross-provider person resolution.
+   */
+  async findAuthorByName(
+    name: string,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<{ id: number; name: string; slug?: string }[]> {
+    const cleanName = name.trim();
+    const cleanToken = normalizeHardcoverToken(token);
+    if (!cleanName || !cleanToken) return [];
+
+    const cacheKey = `hc_author_search_${cleanName.toLowerCase()}`;
+    const res = await scheduler.executeQuery<{
+      authors?: { id: number; name: string; slug?: string | null }[];
+    }>({
+      cacheKey,
+      query: AUTHOR_SEARCH_QUERY,
+      variables: { name: cleanName },
+      token: cleanToken,
+      lane: 'interactive',
+      ttlMs: HARDCOVER_CACHE_TTL.ENTITY_DETAIL,
+      signal,
+    });
+
+    if (res.status < 200 || res.status >= 300 || !Array.isArray(res.data?.authors)) {
+      return [];
+    }
+
+    return res.data.authors
+      .filter((a) => a && typeof a.id === 'number' && typeof a.name === 'string')
+      .map((a) => ({ id: a.id, name: a.name, slug: a.slug || undefined }));
   },
 
   /**

@@ -336,7 +336,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                 await sendRelayChangesResponse(syncCode, {
                   app: 'BingeLog',
                   kind: 'sync_response',
-                  version: '0.46.2',
+                  version: '0.47.0',
                   timestamp: new Date().toISOString(),
                   sessionId: req.sessionId || relaySessionIdRef.current,
                   itemsForB,
@@ -389,7 +389,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
               await sendRelayChangesResponse(syncCode, {
                 app: 'BingeLog',
                 kind: 'sync_response',
-                version: '0.46.2',
+                version: '0.47.0',
                 timestamp: new Date().toISOString(),
                 sessionId: req.sessionId || relaySessionIdRef.current,
                 itemsForB,
@@ -738,7 +738,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
         const reqRes = await sendRelayChangesRequest(pendingRelayCode, {
           app: 'BingeLog',
           kind: 'sync_request',
-          version: '0.46.2',
+          version: '0.47.0',
           timestamp: new Date().toISOString(),
           sessionId: pendingManifest.sessionId,
           mode: 'merge',
@@ -922,7 +922,7 @@ export function SyncModal({ visible, onClose, onSyncComplete }: SyncModalProps) 
                 const reqRes = await sendRelayChangesRequest(pendingRelayCode, {
                   app: 'BingeLog',
                   kind: 'sync_request',
-                  version: '0.46.2',
+                  version: '0.47.0',
                   timestamp: new Date().toISOString(),
                   sessionId: pendingManifest.sessionId,
                   mode: 'replace',

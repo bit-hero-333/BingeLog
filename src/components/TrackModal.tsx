@@ -78,7 +78,9 @@ import {
   formatDate,
   formatDateDisplay,
   formatDateInput,
+  formatTime,
   formatTimeWithSeconds,
+  formatTimestampTime,
   parseFormattedDateToIso,
   getTodayFormatted,
   getRelativeTime,
@@ -529,10 +531,7 @@ function TrackModalFormContent({
   );
   const [startedTime, setStartedTime] = useState<string>(() => {
     if (existingRecord?.startedAt) {
-      const d = new Date(existingRecord.startedAt);
-      if (!isNaN(d.getTime())) {
-        return formatTimeWithSeconds(d, timeFormat);
-      }
+      return formatTimestampTime(existingRecord.startedAt, timeFormat);
     }
     return '';
   });
@@ -544,10 +543,7 @@ function TrackModalFormContent({
   );
   const [finishedTime, setFinishedTime] = useState<string>(() => {
     if (existingRecord?.finishedAt) {
-      const d = new Date(existingRecord.finishedAt);
-      if (!isNaN(d.getTime())) {
-        return formatTimeWithSeconds(d, timeFormat);
-      }
+      return formatTimestampTime(existingRecord.finishedAt, timeFormat);
     }
     return '';
   });
@@ -6283,10 +6279,16 @@ function TrackModalFormContent({
         onSelectDate={(newDate) => {
           if (datePickerTarget === 'started') {
             setStartedAt(newDate);
-            if (!startedTime) setStartedTime(formatTimeWithSeconds(new Date(), timeFormat));
+            if (!startedTime) {
+              const now = new Date();
+              setStartedTime(formatTime(now.getHours(), now.getMinutes(), timeFormat));
+            }
           } else if (datePickerTarget === 'finished') {
             setFinishedAt(newDate);
-            if (!finishedTime) setFinishedTime(formatTimeWithSeconds(new Date(), timeFormat));
+            if (!finishedTime) {
+              const now = new Date();
+              setFinishedTime(formatTime(now.getHours(), now.getMinutes(), timeFormat));
+            }
           } else if (datePickerTarget === 'holdRangeStart') {
             setHoldRangeStart(newDate);
             const iso = parseFormattedDateToIso(newDate, dateFormat);
@@ -6515,14 +6517,19 @@ function TrackModalFormContent({
             const m = startedTime.match(/^\d{1,2}:\d{2}:(\d{2})/);
             if (m) return parseInt(m[1], 10);
           }
-          return 0;
+          return null;
         })()}
+        allowOmitSeconds={true}
         timeFormat={timeFormat}
         onClose={() => setShowStartedTimePicker(false)}
-        onConfirm={(hour, minute, second = 0) => {
-          const d = new Date();
-          d.setHours(hour, minute, second, 0);
-          setStartedTime(formatTimeWithSeconds(d, timeFormat));
+        onConfirm={(hour, minute, second = null) => {
+          if (second === null || second === undefined) {
+            setStartedTime(formatTime(hour, minute, timeFormat));
+          } else {
+            const d = new Date();
+            d.setHours(hour, minute, second, 0);
+            setStartedTime(formatTimeWithSeconds(d, timeFormat));
+          }
           if (!startedAt) {
             setStartedAt(getTodayFormatted(dateFormat));
           }
@@ -6560,14 +6567,19 @@ function TrackModalFormContent({
             const m = finishedTime.match(/^\d{1,2}:\d{2}:(\d{2})/);
             if (m) return parseInt(m[1], 10);
           }
-          return 0;
+          return null;
         })()}
+        allowOmitSeconds={true}
         timeFormat={timeFormat}
         onClose={() => setShowFinishedTimePicker(false)}
-        onConfirm={(hour, minute, second = 0) => {
-          const d = new Date();
-          d.setHours(hour, minute, second, 0);
-          setFinishedTime(formatTimeWithSeconds(d, timeFormat));
+        onConfirm={(hour, minute, second = null) => {
+          if (second === null || second === undefined) {
+            setFinishedTime(formatTime(hour, minute, timeFormat));
+          } else {
+            const d = new Date();
+            d.setHours(hour, minute, second, 0);
+            setFinishedTime(formatTimeWithSeconds(d, timeFormat));
+          }
           if (!finishedAt) {
             setFinishedAt(getTodayFormatted(dateFormat));
           }

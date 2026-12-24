@@ -990,6 +990,46 @@ export const MangaUpdatesService = {
   },
 
   /**
+   * Search MangaUpdates authors by name for cross-provider person resolution.
+   */
+  async findAuthorByName(
+    name: string,
+    signal?: AbortSignal
+  ): Promise<{ id: number; name: string }[]> {
+    const cleanName = name.trim();
+    if (!cleanName) return [];
+
+    const cacheKey = `mu_author_search_${cleanName.toLowerCase()}`;
+    const cached = await readCacheEnvelope<{ id: number; name: string }[]>(cacheKey);
+    if (cached) {
+      return cached.data;
+    }
+
+    const res = await scheduler.request<{
+      results?: { record?: { id?: number; name?: string } }[];
+    }>({
+      cacheKey,
+      endpoint: '/authors/search',
+      method: 'POST',
+      body: { search: cleanName, perpage: 10 },
+      lane: 'interactive',
+      signal,
+    });
+
+    if (res.status < 200 || res.status >= 300 || !Array.isArray(res.data?.results)) {
+      return [];
+    }
+
+    const matches = res.data.results
+      .map((entry) => entry?.record)
+      .filter((r): r is { id: number; name: string } => Boolean(r && Number.isFinite(r.id) && typeof r.name === 'string' && r.name.trim()))
+      .map((r) => ({ id: Number(r.id), name: r.name.trim() }));
+
+    await writeCacheEnvelope(cacheKey, matches, MANGAUPDATES_CACHE_TTL.ENTITY_PROFILE);
+    return matches;
+  },
+
+  /**
    * Fetch lightweight MangaUpdates author profile (portrait, bio, native name, birthday).
    */
   async getAuthorProfile(

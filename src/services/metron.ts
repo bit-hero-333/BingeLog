@@ -1200,6 +1200,37 @@ export const MetronService = {
   },
 
   /**
+   * Search Metron comic creators by name for cross-provider person resolution.
+   */
+  async findCreatorByName(
+    name: string,
+    token: string,
+    signal?: AbortSignal
+  ): Promise<{ id: number; name: string }[]> {
+    const cleanName = name.trim();
+    const trimmedToken = token.trim();
+    if (!cleanName || !trimmedToken) return [];
+
+    const res = await scheduler.executeCached<MetronPaginatedResponse<{ id: number; name: string }>>({
+      path: 'creator/',
+      params: { name: cleanName },
+      token: trimmedToken,
+      lane: 'interactive',
+      ttlMs: METRON_CACHE_TTL.ISSUE_DETAIL,
+      skipCacheWhenEmpty: true,
+      signal,
+    });
+
+    if (res.status < 200 || res.status >= 300 || !Array.isArray(res.data?.results)) {
+      return [];
+    }
+
+    return res.data.results
+      .filter((c) => c && typeof c.id === 'number' && typeof c.name === 'string')
+      .map((c) => ({ id: c.id, name: c.name }));
+  },
+
+  /**
    * Fetch comic creator bio, portrait, birth/death, and aliases on demand.
    */
   async getCreatorDetails(

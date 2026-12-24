@@ -21,11 +21,12 @@ interface MaterialTimePickerModalProps {
   visible: boolean;
   initialHour: number; // 0-23
   initialMinute?: number; // 0-59
-  initialSecond?: number; // 0-59
+  initialSecond?: number | null; // 0-59 or null when omitted
+  allowOmitSeconds?: boolean;
   timeFormat?: TimeFormatOption;
   title?: string;
   onClose: () => void;
-  onConfirm: (hour: number, minute: number, second?: number) => void;
+  onConfirm: (hour: number, minute: number, second?: number | null) => void;
 }
 
 type PickerDisplayMode = 'dial' | 'keypad';
@@ -42,6 +43,7 @@ export function MaterialTimePickerModal({
   initialHour,
   initialMinute = 0,
   initialSecond = 0,
+  allowOmitSeconds = false,
   timeFormat = '24h',
   title = 'Select time',
   onClose,
@@ -51,11 +53,16 @@ export function MaterialTimePickerModal({
   const { triggerHaptic } = useMedia();
 
   const is24h = timeFormat === '24h';
+  const normalizedInitialSecond =
+    typeof initialSecond === 'number' && !isNaN(initialSecond)
+      ? Math.max(0, Math.min(59, initialSecond))
+      : 0;
 
   // Internal 24h state
   const [selectedHour, setSelectedHour] = useState<number>(initialHour);
   const [selectedMinute, setSelectedMinute] = useState<number>(initialMinute);
-  const [selectedSecond, setSelectedSecond] = useState<number>(initialSecond);
+  const [selectedSecond, setSelectedSecond] = useState<number>(normalizedInitialSecond);
+  const [includeSeconds, setIncludeSeconds] = useState<boolean>(!allowOmitSeconds);
   const [activeUnit, setActiveUnit] = useState<ActiveUnit>('hour');
   const [displayMode, setDisplayMode] = useState<PickerDisplayMode>('dial');
   const [keyboardHeight, setKeyboardHeight] = useState<number>(0);
@@ -63,7 +70,7 @@ export function MaterialTimePickerModal({
   // Keypad string inputs
   const [hourInput, setHourInput] = useState<string>(String(initialHour).padStart(2, '0'));
   const [minuteInput, setMinuteInput] = useState<string>(String(initialMinute).padStart(2, '0'));
-  const [secondInput, setSecondInput] = useState<string>(String(initialSecond).padStart(2, '0'));
+  const [secondInput, setSecondInput] = useState<string>(String(normalizedInitialSecond).padStart(2, '0'));
   const minuteInputRef = useRef<TextInput | null>(null);
   const secondInputRef = useRef<TextInput | null>(null);
 
@@ -89,10 +96,14 @@ export function MaterialTimePickerModal({
     if (visible) {
       const h = Math.max(0, Math.min(23, initialHour));
       const m = Math.max(0, Math.min(59, initialMinute));
-      const s = Math.max(0, Math.min(59, initialSecond));
+      const s =
+        typeof initialSecond === 'number' && !isNaN(initialSecond)
+          ? Math.max(0, Math.min(59, initialSecond))
+          : 0;
       setSelectedHour(h);
       setSelectedMinute(m);
       setSelectedSecond(s);
+      setIncludeSeconds(!allowOmitSeconds);
       setActiveUnit('hour');
       setDisplayMode('dial');
 
@@ -269,7 +280,7 @@ export function MaterialTimePickerModal({
     const val = parseInt(cleaned, 10);
     if (!isNaN(val) && val >= 0 && val <= 59) {
       setSelectedMinute(val);
-      if (cleaned.length === 2 && secondInputRef.current) {
+      if (cleaned.length === 2 && includeSeconds && secondInputRef.current) {
         secondInputRef.current.focus();
       }
     }
@@ -287,7 +298,7 @@ export function MaterialTimePickerModal({
 
   const handleConfirm = () => {
     triggerHaptic('success');
-    onConfirm(selectedHour, selectedMinute, selectedSecond);
+    onConfirm(selectedHour, selectedMinute, includeSeconds ? selectedSecond : null);
     onClose();
   };
 
@@ -477,8 +488,8 @@ export function MaterialTimePickerModal({
               )}
             </View>
 
-            {/* Second Box (shown in keypad mode) */}
-            {displayMode === 'keypad' && (
+            {/* Second Box (shown in keypad mode when seconds are included) */}
+            {displayMode === 'keypad' && includeSeconds && (
               <>
                 <Text style={[styles.colonText, { color: colors.text }]}>:</Text>
                 <View style={styles.timeBoxColumn}>
@@ -634,6 +645,43 @@ export function MaterialTimePickerModal({
                       </Text>
                     </View>
                   ))}
+            </View>
+          )}
+
+          {/* Optional Seconds Toggle Pill */}
+          {allowOmitSeconds && (
+            <View style={styles.includeSecondsRow}>
+              <Pressable
+                style={[
+                  styles.includeSecondsPill,
+                  {
+                    backgroundColor: includeSeconds ? colors.primaryBg : colors.inputBg,
+                    borderColor: includeSeconds ? colors.primary : colors.cardBorder,
+                  },
+                ]}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  setIncludeSeconds((prev) => {
+                    const next = !prev;
+                    if (!next && activeUnit === 'second') {
+                      setActiveUnit('minute');
+                    }
+                    return next;
+                  });
+                }}>
+                <Ionicons
+                  name={includeSeconds ? 'checkbox' : 'square-outline'}
+                  size={15}
+                  color={includeSeconds ? colors.primary : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.includeSecondsText,
+                    { color: includeSeconds ? colors.primary : colors.textSecondary },
+                  ]}>
+                  Include seconds
+                </Text>
+              </Pressable>
             </View>
           )}
 
@@ -849,6 +897,24 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginHorizontal: 10,
     marginBottom: 20,
+  },
+  includeSecondsRow: {
+    alignItems: 'center',
+    marginTop: 12,
+    marginBottom: 2,
+  },
+  includeSecondsPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  includeSecondsText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   footerRow: {
     flexDirection: 'row',
